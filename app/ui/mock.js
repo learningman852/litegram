@@ -6,14 +6,14 @@
     filters: { enabled: true, rules: [{ pattern: '广告', regex: false, action: 'collapse' }, { pattern: '代开|代充|刷单|博彩', regex: true, action: 'hide' }], blocked_senders: [{ id: 9, name: '刷屏哥' }], hide_blocked: true },
     ghost: { no_read: true, no_typing: false, offline: false }, antirecall: true, translate_to: 'zh-CN', theme: /dark/.test(location.search) ? 'dark' : 'light', accent: '#3b82f6', notify: true };
   const dialogs = [
-    { id: 101, title: 'NoBrand 运维通知', kind: 'channel', unread: 3, mentions: 0, pinned: true, muted: false, last: 'Network maintenance on Shanghai–Japan line', date: iso(8), has_photo: false, members: 12873, verified: true },
-    { id: 102, title: '王小明', kind: 'user', unread: 2, mentions: 0, pinned: true, muted: false, last: '晚上一起吃火锅？', date: iso(3), has_photo: false, online: '在线' },
-    { id: 103, title: 'Python 中文社区', kind: 'group', unread: 128, mentions: 1, pinned: false, muted: true, last: '张三: asyncio 那个坑我踩过', date: iso(15), has_photo: false, members: 48210 },
-    { id: 104, title: '羊毛雷达', kind: 'bot', unread: 0, mentions: 0, pinned: false, muted: false, last: '今日精选 12 条已推送', date: iso(80), has_photo: false },
-    { id: 105, title: 'Linux 爱好者', kind: 'group', unread: 0, mentions: 0, pinned: false, muted: false, last: '你: 已解决，谢谢', date: iso(300), has_photo: false, members: 9021 },
-    { id: 106, title: 'Hacker News 中文', kind: 'channel', unread: 17, mentions: 0, pinned: false, muted: false, last: '[图片] 本周最热：Rust 2026 路线图', date: iso(1500), has_photo: false, members: 220330 },
-    { id: 107, title: '李华', kind: 'user', unread: 0, mentions: 0, pinned: false, muted: false, last: '你: 文件收到了', date: iso(3000), has_photo: false, online: 'last:' + iso(40) },
-    { id: 108, title: 'Telegram', kind: 'user', unread: 0, mentions: 0, pinned: false, muted: false, last: '登录码：*****', date: iso(9000), has_photo: false, verified: true },
+    { id: 101, title: 'NoBrand 运维通知', kind: 'channel', unread: 3, mentions: 0, pinned: true, muted: false, last: 'Network maintenance on Shanghai–Japan line', date: iso(8), has_photo: true, members: 12873, verified: true },
+    { id: 102, title: '王小明', kind: 'user', unread: 2, mentions: 0, pinned: true, muted: false, last: '晚上一起吃火锅？', date: iso(3), has_photo: true, online: '在线' },
+    { id: 103, title: 'Python 中文社区', kind: 'group', unread: 128, mentions: 1, pinned: false, muted: true, last: '张三: asyncio 那个坑我踩过', date: iso(15), has_photo: true, members: 48210 },
+    { id: 104, title: '羊毛雷达', kind: 'bot', unread: 0, mentions: 0, pinned: false, muted: false, last: '今日精选 12 条已推送', date: iso(80), has_photo: true },
+    { id: 105, title: 'Linux 爱好者', kind: 'group', unread: 0, mentions: 0, pinned: false, muted: false, last: '你: 已解决，谢谢', date: iso(300), has_photo: true, members: 9021 },
+    { id: 106, title: 'Hacker News 中文', kind: 'channel', unread: 17, mentions: 0, pinned: false, muted: false, last: '[图片] 本周最热：Rust 2026 路线图', date: iso(1500), has_photo: true, members: 220330 },
+    { id: 107, title: '李华', kind: 'user', unread: 0, mentions: 0, pinned: false, muted: false, last: '你: 文件收到了', date: iso(3000), has_photo: true, online: 'last:' + iso(40) },
+    { id: 108, title: 'Telegram', kind: 'user', unread: 0, mentions: 0, pinned: false, muted: false, last: '登录码：*****', date: iso(9000), has_photo: true, verified: true },
   ];
   const msgs = {
     103: [

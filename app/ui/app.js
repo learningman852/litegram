@@ -68,21 +68,22 @@ const BUILTIN = [['all', '全部'], ['unread', '未读'], ['user', '私聊'], ['
 let FOLDERS = BUILTIN;
 
 // ---------- avatars & media (lazy) ----------
-const avQueue = []; const avFails = new Map(); let avBusy = 0;
+const avQueue = []; const avFails = new Map(); const avInflight = new Set(); let avBusy = 0;
 function avatarHTML(id, title, size = '', hasPhoto = true, online = false) {
-  const cached = S.avatars.get(id);
+  const cached = S.avatars.get(String(id));
   const bg = cached ? `background-image:url(${cached})` : `background:${grad(id)}`;
   return `<div class="avatar ${size}" data-av="${id}" data-ph="${hasPhoto ? 1 : 0}" style="${bg}">${cached ? '' : esc(initials(title))}${online ? '<i class="dot"></i>' : ''}</div>`;
 }
 const avObs = new IntersectionObserver(es => es.forEach(e => {
   if (!e.isIntersecting) return; avObs.unobserve(e.target);
-  const id = e.target.dataset.av; if (S.avatars.has(id) || e.target.dataset.ph === '0') return;
-  avQueue.push(id); pumpAv();
+  const id = e.target.dataset.av; if (S.avatars.has(id) || avInflight.has(id) || e.target.dataset.ph === '0') return;
+  avInflight.add(id); avQueue.push(id); pumpAv();
 }), { rootMargin: '200px' });
 async function pumpAv() {
   while (avBusy < 4 && avQueue.length) {
     const id = avQueue.shift(); if (S.avatars.has(id)) continue; avBusy++;
     API.avatar(Number(id)).then(r => {
+      avInflight.delete(id);
       if (!r || !r.ok) { const n = (avFails.get(id) || 0) + 1; avFails.set(id, n); if (n < 4) setTimeout(() => { if (!S.avatars.has(id)) { avQueue.push(id); pumpAv(); } }, 4000 * n); return; }
       S.avatars.set(id, r.data);
       if (r && r.ok && r.data) $$(`[data-av="${id}"]`).forEach(el => { el.style.background = ''; el.style.backgroundImage = `url(${r.data})`; el.style.backgroundSize = 'cover'; el.firstChild && el.firstChild.nodeType === 3 && el.firstChild.remove(); });
