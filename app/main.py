@@ -10,7 +10,7 @@ def resource(p):
 EXPOSE = ["get_state", "save_config", "connect", "send_code", "sign_in", "check_password", "start_qr", "logout",
           "get_dialogs", "get_messages", "chat_info", "avatar", "media", "download", "send", "send_files", "edit",
           "delete", "forward", "mark_read", "force_read", "read_all", "typing", "edit_history", "translate",
-          "open_url", "join_or_open", "global_search", "toggle_mute", "clear_cache", "open_data_dir", "toast", "version", "check_update", "do_update", "set_unread", "hide_to_tray", "get_folders"]
+          "open_url", "join_or_open", "global_search", "toggle_mute", "clear_cache", "open_data_dir", "toast", "version", "check_update", "do_update", "set_unread", "hide_to_tray", "get_folders", "list_downloads", "open_path", "remove_download", "get_privacy", "set_privacy", "get_feed", "prefetch_update", "restart_to_update"]
 
 def build_api(core):
     ns = {}
@@ -36,6 +36,10 @@ def main():
 
     def on_closing():
         if core.quitting or not core.cfg.get("close_to_tray", True) or core.tray.icon is None:
+            pend = getattr(core, "pending_update", None)
+            if pend and os.path.exists(pend):
+                try: core._apply_update(pend, relaunch=False)
+                except Exception: pass
             os._exit(0)
         tray.hide()
         return False  # keep running in the tray

@@ -165,7 +165,7 @@ async function enterMain() {
   renderMe(); renderFolders();
   $('#dlg-list').innerHTML = Array(9).fill('<div class="dlg"><div class="avatar skeleton"></div><div class="d-body"><div class="skeleton" style="height:12px;width:60%;border-radius:6px"></div><div class="skeleton" style="height:10px;width:85%;border-radius:6px;margin-top:8px"></div></div></div>').join('');
   await loadDialogs();
-  if (S.cfg.auto_update !== false) setTimeout(() => checkUpdate(false), 6000);
+  if (S.cfg.auto_update !== false) { setTimeout(autoUpdate, 6000); setInterval(autoUpdate, 6 * 3600 * 1000); }
 }
 function renderMe() {
   const m = S.me || {};
@@ -263,7 +263,7 @@ async function openChat(id) {
   const d = S.dialogs.find(x => x.id === id) || (S.globalRes || []).find(x => x.id === id);
   if (!d) return;
   S.cur = d; S.msgs = []; S.noMore = false; S.reply = null; S.editing = null; S.showFiltered = false; S.unseen = 0; S.findQ = '';
-  $('#empty').classList.add('hidden'); $('#chat-view').classList.remove('hidden'); $('#find-bar').classList.add('hidden');
+  $('#empty').classList.add('hidden'); $('#feed-view').classList.add('hidden'); $('#chat-view').classList.remove('hidden'); $('#find-bar').classList.add('hidden');
   $('#reply-bar').classList.add('hidden'); $('#info-panel').classList.add('hidden');
   renderHead(); renderDialogs();
   const ro = d.kind === 'channel';
@@ -280,6 +280,7 @@ function renderHead() {
   const typing = S.typing.get(d.id);
   let sub = d.kind === 'user' ? lastSeen(d.online) || '' : d.kind === 'bot' ? '机器人' : d.members ? `${d.members.toLocaleString()} ${d.kind === 'channel' ? '订阅者' : '成员'}` : d.kind === 'channel' ? '频道' : '群组';
   $('#ch-left').innerHTML = `${avatarHTML(d.id, d.title, 'sm', d.has_photo)}<div style="min-width:0"><div class="ch-title">${esc(d.title)}${d.verified ? `<span class="verified">${ICON.verified}</span>` : ''}</div><div class="ch-sub ${typing || d.online === '在线' ? 'live' : ''}">${typing ? '正在输入…' : esc(sub)}</div></div>`;
+  $('#btn-autotr').classList.toggle('on', autoTrOn(d.id));
   $('#btn-mute').innerHTML = d.muted ? ICON.bellOff : ICON.bell; $('#btn-mute').title = d.muted ? '取消静音' : '静音';
   observeAvatars($('#ch-left'));
 }
@@ -294,10 +295,10 @@ function compiledRules() {
   }
   return _rx;
 }
-function filterOf(m) {
+function filterOf(m, kind) {
   const f = S.cfg.filters; if (!f.enabled || m.out || m.service) return null;
   if (f.hide_blocked && m.sender_id && f.blocked_senders.some(b => b.id === m.sender_id)) return { action: 'hide', why: '已屏蔽的人' };
-  if (S.cur && S.cur.kind === 'user') return null;
+  if ((kind || (S.cur && S.cur.kind)) === 'user') return null;
   const hay = (m.text || '') + ' ' + (m.media && m.media.title ? m.media.title + ' ' + (m.media.desc || '') : '') + ' ' + (m.buttons || []).flat().map(b => b.text).join(' ');
   const low = hay.toLowerCase();
   for (const r of compiledRules()) if (r.re ? r.re.test(hay) : low.includes(r.p)) return { action: r.action, why: r.raw };
@@ -370,6 +371,95 @@ function renderMsgs(toBottom, keepAnchor) {
   if (toBottom) box.scrollTop = box.scrollHeight;
   else if (keepAnchor) box.scrollTop = box.scrollHeight - oldH + oldTop;
   else box.scrollTop = oldTop;
+  if (S.cur && autoTrOn(S.cur.id)) queueAutoTr();
+}
+
+// ---------- translation (Turrit-style) ----------
+const autoTrOn = id => (S.cfg.auto_tr_chats || []).includes(id);
+const looksLike = (text, tl) => {
+  const t = text.replace(/https?:\/\/\S+|@\w+|[\d\s\p{P}\p{S}]/gu, '');
+  if (!t) return true;
+  const cjk = (t.match(/[\u4e00-\u9fff]/g) || []).length / t.length;
+  if (tl.startsWith('zh')) return cjk > 0.3;
+  if (tl === 'en') return /^[\x00-\x7f]+$/.test(t);
+  return false;
+};
+let trBusy = 0, trTimer;
+function queueAutoTr() {
+  const tl = S.cfg.translate_to || 'zh-CN', chat = S.cur.id;
+  const todo = S.msgs.filter(m => m.text && !m.out && !m.translated && !m._trTried && !looksLike(m.text, tl)).slice(-30);
+  for (const m of todo) {
+    if (trBusy >= 2) break;
+    m._trTried = true; trBusy++;
+    API.translate(m.text).then(r => { if (r && r.ok && r.data && r.data.trim() !== m.text.trim()) m.translated = r.data; })
+      .finally(() => { trBusy--; clearTimeout(trTimer); trTimer = setTimeout(() => { if (S.cur && S.cur.id === chat) renderMsgs(nearBottom()); }, 250); });
+  }
+}
+async function toggleAutoTr() {
+  const id = S.cur.id; let l = S.cfg.auto_tr_chats || [];
+  l = l.includes(id) ? l.filter(x => x !== id) : [...l, id];
+  S.cfg.auto_tr_chats = l; await tryCall('save_config', { auto_tr_chats: l });
+  renderHead(); toast(autoTrOn(id) ? '已开启自动翻译' : '已关闭自动翻译', S.cur.title);
+  if (autoTrOn(id)) queueAutoTr(); else { S.msgs.forEach(m => { m.translated = null; m._trTried = false; }); renderMsgs(); }
+}
+const TL_OPTS = [['en', 'English'], ['zh-CN', '简体中文'], ['zh-TW', '繁體中文'], ['ja', '日本語'], ['ko', '한국어'], ['ru', 'Русский'], ['es', 'Español'], ['fr', 'Français'], ['de', 'Deutsch'], ['vi', 'Tiếng Việt'], ['th', 'ไทย'], ['ar', 'العربية']];
+async function translateInput() {
+  const ta = $('#input'), text = ta.value.trim(); if (!text) return toast('先输入要发的内容', '翻译后再发送');
+  const tl = S.cfg.send_translate_to || 'en';
+  $('#btn-tr').classList.add('on');
+  const t = await tryCall('translate', text, tl);
+  $('#btn-tr').classList.remove('on');
+  if (t) { S.trUndo = text; ta.value = t; autoGrow(); ta.focus(); toast('已翻译成 ' + (TL_OPTS.find(x => x[0] === tl) || [, tl])[1], '按 Ctrl+Z 或 Esc 换回原文'); }
+}
+function chooseSendLang(e) {
+  e.preventDefault();
+  showCtx(e.clientX, e.clientY - 300, TL_OPTS.map(([k, n]) => ({ icon: (S.cfg.send_translate_to || 'en') === k ? 'check' : 'globe', label: '发送时翻译成 ' + n, fn: async () => { S.cfg.send_translate_to = k; await tryCall('save_config', { send_translate_to: k }); toast('发送翻译语言', n); } })));
+}
+
+// ---------- channel feed ----------
+let feedItems = [];
+async function openFeed(refresh) {
+  S.cur = null; renderDialogs();
+  $('#empty').classList.add('hidden'); $('#chat-view').classList.add('hidden'); $('#info-panel').classList.add('hidden'); $('#feed-view').classList.remove('hidden');
+  if (feedItems.length && !refresh) return renderFeed();
+  $('#feed-inner').innerHTML = Array(4).fill('<div class="fcard"><div class="skeleton" style="height:14px;width:40%;border-radius:6px"></div><div class="skeleton" style="height:60px;border-radius:8px;margin-top:10px"></div></div>').join('');
+  $('#feed-sub').textContent = '正在拉取最近更新的频道…';
+  const r = await tryCall('get_feed', 6, 40, !!S.cfg.feed_include_muted);
+  feedItems = r || []; renderFeed();
+}
+function renderFeed() {
+  let hidden = 0;
+  const items = feedItems.filter(m => { const f = filterOf(m, 'channel'); if (f && f.action === 'hide') { hidden++; return false; } return true; });
+  $('#feed-sub').textContent = `${new Set(items.map(m => m.chat)).size} 个频道 · ${items.length} 条${hidden ? ' · 已过滤 ' + hidden + ' 条' : ''}`;
+  $('#feed-inner').innerHTML = items.map(m => {
+    const md = m.media, key = `${m.chat}:${m.id}`, f = filterOf(m, 'channel');
+    if (f) return `<div class="collapsed" style="margin:0" data-fopen="${key}">${ICON.eyeOff}已折叠「${esc(m.chat_title)}」的一条 · 命中「${esc(f.why)}」</div>`;
+    const img = md && ['photo', 'video', 'gif'].includes(md.kind) ? `<div class="media-box skeleton" data-media="${key}" data-open="${md.kind === 'photo' ? 1 : 0}" data-fallback="">${md.kind !== 'photo' ? `<div class="play">${ICON.play}</div>` : ''}</div>` : '';
+    const tag = md && !img && mediaTag(md) ? `<div class="fc-foot">${mediaTag(md)} ${esc(md.name || '')}</div>` : '';
+    return `<div class="fcard" data-fopen="${key}"><div class="fc-head">${avatarHTML(m.chat, m.chat_title, 'sm', m.has_photo)}<div><b>${esc(m.chat_title)}</b><small>${new Date(m.date).toDateString() === new Date().toDateString() ? '今天 ' : dlgTime(m.date) + ' '}${hm(new Date(m.date))}</small></div></div>
+      ${m.text ? `<div class="fc-text">${linkify(m.text, m.entities)}</div>` : ''}${img}${tag}
+      ${md && md.kind === 'webpage' ? `<div class="webp" data-url="${esc(md.url)}"><b>${esc(md.site || md.title || '')}</b><p>${esc(md.desc)}</p></div>` : ''}
+      <div class="fc-foot">${m.views ? `${m.views >= 10000 ? (m.views / 10000).toFixed(1) + '万' : m.views} 次浏览` : ''}<span style="margin-left:auto">打开频道 →</span></div></div>`;
+  }).join('') || '<div class="empty"><p class="muted">还没有订阅频道</p></div>';
+  observeAvatars($('#feed-inner')); $$('[data-media]', $('#feed-inner')).forEach(b => S.media.has(b.dataset.media) ? loadMedia(b) : mObs.observe(b));
+}
+async function openFromFeed(key) {
+  const [chat, id] = key.split(':').map(Number);
+  if (!S.dialogs.some(d => d.id === chat)) { const it = feedItems.find(m => m.chat === chat); S.dialogs.push({ id: chat, title: it ? it.chat_title : '', kind: 'channel', unread: 0, mentions: 0, last: '', date: null, has_photo: true, temp: true }); }
+  await openChat(chat);
+  setTimeout(() => jumpTo(id), 300);
+}
+
+// ---------- downloads ----------
+async function showDownloads() {
+  const l = await tryCall('list_downloads') || [];
+  modalSmall(`<h2 style="font-size:17px">下载管理</h2><p class="muted small" style="margin-top:4px">文件在 下载\\LiteGram，不会被自动清理</p><div class="pick-list" id="dl-list">${l.map((x, i) => `<div class="dl-item ${x.exists ? '' : 'missing'}"><div class="fb-ico">${ICON.file}</div><div class="t"><b>${esc(x.name)}</b><small>${fmtSize(x.size)} · ${esc(x.chat_title || '')} · ${dlgTime(x.date)}${x.exists ? '' : ' · 文件已不在'}</small></div>${x.exists ? `<button class="btn small" data-dlo="${i}">打开</button><button class="btn small ghost" data-dlf="${i}">文件夹</button>` : ''}<button class="icon-btn small" data-dlr="${i}" title="从列表移除">${ICON.x}</button></div>`).join('') || '<p class="muted small" style="padding:20px 0">还没下载过文件。右键消息 →「下载到本地」。</p>'}</div>`);
+  $('#dl-list').onclick = async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.dlo) tryCall('open_path', l[b.dataset.dlo].path, false);
+    if (b.dataset.dlf) tryCall('open_path', l[b.dataset.dlf].path, true);
+    if (b.dataset.dlr) { await tryCall('remove_download', l[b.dataset.dlr].path, false); showDownloads(); }
+  };
 }
 async function loadOlder() {
   if (S.loadingOld || S.noMore || !S.cur || !S.msgs.length) return;
@@ -399,6 +489,7 @@ async function doSend() {
     const m = await tryCall('edit', id, mid, text); if (m) { const i = S.msgs.findIndex(x => x.id === mid); if (i >= 0) S.msgs[i] = { ...S.msgs[i], ...m, edited_count: (S.msgs[i].edited_count || 0) + 1 }; renderMsgs(); }
     return;
   }
+  S.trUndo = null;
   const reply = S.reply; S.reply = null; $('#reply-bar').classList.add('hidden');
   ta.value = ''; autoGrow();
   const m = await tryCall('send', id, text, reply);
@@ -494,7 +585,7 @@ async function toggleInfo() {
 // ---------- modal / settings ----------
 function closeModal() { $('#modal').classList.add('hidden'); $('#modal-card').className = 'modal-card'; }
 function modalSmall(html) { const c = $('#modal-card'); c.className = 'modal-card small'; c.innerHTML = `<button class="icon-btn close-x" onclick="closeModal()">${ICON.x}</button>` + html; $('#modal').classList.remove('hidden'); }
-const SET_TABS = [['filter', 'filter', '消息过滤'], ['ghost', 'ghost', '幽灵模式'], ['shield', 'shield', '防撤回'], ['look', 'palette', '外观'], ['net', 'wifi', '网络与翻译'], ['data', 'database', '存储与账号']];
+const SET_TABS = [['filter', 'filter', '消息过滤'], ['privacy', 'ban', '防骚扰与隐私'], ['ghost', 'ghost', '幽灵模式'], ['shield', 'shield', '防撤回'], ['look', 'palette', '外观'], ['net', 'wifi', '网络与翻译'], ['data', 'database', '存储与账号']];
 let setTab = 'filter', draft = null;
 function openSettings(tab) {
   draft = JSON.parse(JSON.stringify(S.cfg)); setTab = tab || setTab;
@@ -513,6 +604,11 @@ function drawSet() {
     <button class="btn small" id="add-rule">${'＋'} 添加过滤词</button>
     <h2 style="margin-top:24px;font-size:15px">已屏蔽的人</h2><p class="desc" style="margin-bottom:8px">在群里右键某人的消息 →「屏蔽」即可加入。</p>
     <div>${f.blocked_senders.map((x, i) => `<span class="chip">${esc(x.name || x.id)}<button data-ub="${i}">${ICON.x}</button></span>`).join('') || '<span class="muted small">无</span>'}</div>`;
+  } else if (setTab === 'privacy') {
+    h = `<h2>防骚扰与隐私</h2><p class="desc">这些是你 Telegram 账号的设置，改了手机上也生效。推荐：陌生人不能拉你进群、隐藏手机号、陌生人私信自动归档静音。</p>
+    <div class="card" id="priv-box"><div class="skeleton" style="height:180px;border-radius:10px;margin:10px 0"></div></div>
+    <div class="card">${opt('s-feed-muted', '频道动态里包含已静音的频道', '默认不显示静音频道的更新', S.cfg.feed_include_muted)}</div>
+    <p class="muted small">本客户端只在你点开时加载图片缩略图，文件从不自动下载，不怕木马自动下载。</p>`;
   } else if (setTab === 'ghost') {
     h = `<h2>幽灵模式</h2><p class="desc">看消息不留痕迹。注意：发消息、回复等主动操作仍会让你上线，这是服务器端限制。Telegram 条款不鼓励这类功能，自用即可。</p>
     <div class="card">${opt('s-g-read', '不发送已读回执', '打开聊天后对方仍显示未读，可在聊天信息里手动标已读', g.no_read)}${opt('s-g-type', '不发送「正在输入」', '打字时对方看不到输入状态', g.no_typing)}${opt('s-g-off', '保持离线', '每 20 秒向服务器报告离线，别人看你一直是“最近上线”', g.offline)}</div>`;
@@ -535,14 +631,33 @@ function drawSet() {
     <div class="card" style="padding:14px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" id="s-open-dir">打开数据文件夹</button><button class="btn small" id="s-clear">清理图片/头像缓存</button><button class="btn small" id="s-readall">全部聊天标为已读</button></div>
     <div class="card" style="padding:14px"><b>${esc(S.me?.name || '')}</b><p class="muted small">${S.me?.username ? '@' + esc(S.me.username) + ' · ' : ''}ID ${S.me?.id || ''}</p><button class="btn small danger" id="s-logout" style="margin-top:10px">退出登录</button></div>
     <div class="card"><div class="opt"><div class="ot"><b>LiteGram v${esc(S.ver || '')}</b><small id="upd-status">基于 Telethon · 界面 WebView2</small></div><button class="btn small primary" id="s-check-upd">检查更新</button></div>
-    <div class="opt"><div class="ot"><b>启动时自动检查更新</b><small>有新版本会提示，一键下载替换并重启</small></div><input type="checkbox" class="switch" id="s-auto-upd" ${S.cfg.auto_update !== false ? 'checked' : ''}></div>
+    <div class="opt"><div class="ot"><b>自动检查更新</b><small>启动时和每 6 小时检查一次</small></div><input type="checkbox" class="switch" id="s-auto-upd" ${S.cfg.auto_update !== false ? 'checked' : ''}></div>
+    <div class="opt"><div class="ot"><b>自动下载并安装</b><small>后台悄悄下载，退出时自动装好；关掉则每次弹窗问你</small></div><input type="checkbox" class="switch" id="s-auto-ins" ${S.cfg.auto_install !== false ? 'checked' : ''}></div>
     <div class="opt"><div class="ot"><b>关闭窗口时最小化到托盘</b><small>右下角托盘图标常驻，有未读时带红点；右键托盘图标可退出</small></div><input type="checkbox" class="switch" id="s-tray" ${S.cfg.close_to_tray !== false ? 'checked' : ''}></div></div>`;
   }
   const dirty = ['filter', 'ghost', 'shield', 'look', 'net'].includes(setTab);
   b.innerHTML = `<button class="icon-btn close-x" id="set-close">${ICON.x}</button>` + h + (dirty ? `<div class="set-foot"><button class="btn ghost" id="set-cancel">取消</button><button class="btn primary" id="set-save">保存</button></div>` : '');
   bindSet(b);
   const quick = (id, key) => { const el = $('#' + id); if (el) el.onchange = async () => { S.cfg[key] = el.checked; draft[key] = el.checked; await tryCall('save_config', { [key]: el.checked }); }; };
-  quick('s-auto-upd', 'auto_update'); quick('s-tray', 'close_to_tray');
+  quick('s-auto-upd', 'auto_update'); quick('s-tray', 'close_to_tray'); quick('s-auto-ins', 'auto_install'); quick('s-feed-muted', 'feed_include_muted');
+  if (setTab === 'privacy') loadPrivacy();
+}
+const PRIV_ROWS = [
+  ['invites', '谁能拉我进群', '设为「联系人」后，陌生人拉群需要你同意', ['everybody', 'contacts']],
+  ['phone', '谁能看到我的手机号', '', ['everybody', 'contacts', 'nobody']],
+  ['find_by_phone', '谁能通过手机号找到我', '设为「联系人」可以防止通讯录里的人知道你在用电报', ['everybody', 'contacts']],
+  ['calls', '谁能给我打电话', '', ['everybody', 'contacts', 'nobody']],
+  ['last_seen', '谁能看到我的上线时间', '', ['everybody', 'contacts', 'nobody']],
+  ['photo', '谁能看到我的头像', '', ['everybody', 'contacts', 'nobody']],
+  ['forwards', '转发我的消息时谁能看到来源', '', ['everybody', 'contacts', 'nobody']],
+];
+const PRIV_NAME = { everybody: '所有人', contacts: '我的联系人', nobody: '没有人' };
+async function loadPrivacy() {
+  const p = await tryCall('get_privacy'); const box = $('#priv-box'); if (!p || !box) return;
+  box.innerHTML = `<div class="opt"><div class="ot"><b>陌生人私信自动归档并静音</b><small>非联系人第一次私聊你时，直接进归档、不弹通知</small></div><input type="checkbox" class="switch" id="pv-arch" ${p.archive_strangers ? 'checked' : ''}></div>` +
+    PRIV_ROWS.map(([k, t, d, vals]) => `<div class="opt"><div class="ot"><b>${t}</b>${d ? `<small>${d}</small>` : ''}</div><select data-pv="${k}" style="width:auto">${vals.map(v => `<option value="${v}" ${p[k] === v ? 'selected' : ''}>${PRIV_NAME[v]}</option>`).join('')}</select></div>`).join('');
+  $('#pv-arch').onchange = async e => { if (await tryCall('set_privacy', 'archive_strangers', e.target.checked)) toast('已保存', '陌生人私信' + (e.target.checked ? '会自动归档' : '正常显示')); };
+  $$('[data-pv]', box).forEach(sel => sel.onchange = async () => { if (await tryCall('set_privacy', sel.dataset.pv, sel.value)) toast('已保存', PRIV_ROWS.find(r => r[0] === sel.dataset.pv)[1] + '：' + PRIV_NAME[sel.value]); });
 }
 function readSet() {
   const v = id => $('#' + id), f = draft.filters;
@@ -582,6 +697,22 @@ function bindSet(b) {
 async function readAll() { toast('正在把所有聊天标为已读…'); const n = await tryCall('read_all'); if (n !== undefined) { S.dialogs.forEach(d => { d.unread = 0; d.mentions = 0; }); renderDialogs(); renderFolders(); toast('完成', `${n} 个聊天已读`); } }
 
 // ---------- self update ----------
+let prefetching = false;
+async function autoUpdate() {
+  if (S.cfg.auto_update === false || prefetching || S.updReady) return;
+  let r; try { r = await call('check_update'); } catch { return; }
+  if (!r.has_update || S.cfg.skip_version === r.latest) return;
+  if (S.cfg.auto_install !== false && r.url) {
+    prefetching = true;
+    try { await call('prefetch_update', r.url, r.latest); } catch (e) { prefetching = false; checkUpdate(false); }
+  } else checkUpdate(false);
+}
+function showUpdBanner(v) {
+  S.updReady = v; let b = $('#upd-banner');
+  if (!b) { b = document.createElement('div'); b.id = 'upd-banner'; b.className = 'upd-banner'; $('#folders').after(b); }
+  b.innerHTML = `<b>v${esc(v)} 已下载，退出时自动安装</b><button id="upd-now">立即重启</button>`;
+  $('#upd-now').onclick = async () => { $('#upd-now').textContent = '正在重启…'; await tryCall('restart_to_update'); };
+}
 async function checkUpdate(manual) {
   let r;
   try { r = await call('check_update'); } catch (e) { if (manual) toast('检查更新失败', e.message, 'err'); return; }
@@ -648,6 +779,7 @@ window.onCore = ev => {
     case 'mute': { const dl = S.dialogs.find(x => x.id === d.chat); if (dl) { dl.muted = d.muted; renderDialogs(); renderFolders(); if (S.cur === dl) renderHead(); } break; }
     case 'mute_defaults': loadDialogs(); break;
     case 'folders': loadFolders(false); break;
+    case 'update_ready': showUpdBanner(d.version); toast('新版本已下载', `v${d.version}，下次退出自动安装，也可以点左上角立即重启`); break;
     case 'update_progress': { const b = $('#upd-bar'); if (b) b.style.width = (d.p * 100) + '%'; const m = $('#upd-msg'); if (m && d.total) m.textContent = `正在下载… ${fmtSize(d.got)} / ${fmtSize(d.total)}`; break; }
     case 'upload': { let u = $('#upbar'); if (!u) { u = document.createElement('div'); u.id = 'upbar'; u.className = 'upload'; $('.composer').prepend(u); } u.style.width = (d.p * 100) + '%'; if (d.p >= 1) setTimeout(() => u.remove(), 600); break; }
   }
@@ -662,7 +794,7 @@ function bindStatic() {
     if (!e.target.closest('#ctx')) $('#ctx').classList.add('hidden');
   });
   $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); $('#ctx').classList.add('hidden'); $('#viewer').classList.add('hidden'); if (S.reply || S.editing) { S.reply = S.editing = null; $('#reply-bar').classList.add('hidden'); } } if (e.ctrlKey && e.key === 'f' && S.cur) { e.preventDefault(); $('#btn-find').click(); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); $('#ctx').classList.add('hidden'); $('#viewer').classList.add('hidden'); if (S.reply || S.editing) { S.reply = S.editing = null; $('#reply-bar').classList.add('hidden'); } if (S.trUndo && document.activeElement === $('#input')) { $('#input').value = S.trUndo; S.trUndo = null; autoGrow(); } } if (e.ctrlKey && e.key === 'f' && S.cur) { e.preventDefault(); $('#btn-find').click(); } });
   // auth
   $('#btn-api-next').onclick = async () => {
     const id = $('#f-api-id').value.trim(), hash = $('#f-api-hash').value.trim();
@@ -720,6 +852,18 @@ function bindStatic() {
   $('#btn-send').onclick = doSend;
   $('#rb-close').onclick = () => { if (S.editing) { $('#input').value = ''; autoGrow(); } S.reply = S.editing = null; $('#reply-bar').classList.add('hidden'); };
   $('#btn-attach').onclick = async () => { if (!S.cur) return; const cap = $('#input').value.trim(); const ms = await tryCall('send_files', S.cur.id, cap); if (ms) { if (cap) { $('#input').value = ''; autoGrow(); } ms.forEach(m => { if (!S.msgs.some(x => x.id === m.id)) S.msgs.push(m); }); renderMsgs(true); upsertDialog(S.cur.id, ms[ms.length - 1]); } };
+  $('#btn-tr').onclick = translateInput; $('#btn-tr').oncontextmenu = chooseSendLang;
+  $('#btn-autotr').onclick = toggleAutoTr;
+  $('#btn-feed').onclick = () => openFeed(false);
+  $('#feed-refresh').onclick = () => openFeed(true);
+  $('#feed-close').onclick = () => { $('#feed-view').classList.add('hidden'); $('#empty').classList.remove('hidden'); };
+  $('#feed-inner').onclick = e => {
+    if (e.target.closest('[data-url]')) return;
+    const img = e.target.closest('.media-box[data-open="1"] img'); if (img) { $('#viewer-img').src = img.src; $('#viewer').classList.remove('hidden'); return; }
+    const t = e.target.closest('.fc-text'); if (t && !t.classList.contains('open') && t.scrollHeight > t.clientHeight + 4) { t.classList.add('open'); return; }
+    const c = e.target.closest('[data-fopen]'); if (c) openFromFeed(c.dataset.fopen);
+  };
+  $('#btn-downloads').onclick = showDownloads;
   $('#btn-info').onclick = toggleInfo; $('#ch-left').onclick = toggleInfo;
   $('#btn-mute').onclick = () => muteChat(S.cur);
   $('#btn-find').onclick = () => { $('#find-bar').classList.toggle('hidden'); $('#find-input').focus(); };

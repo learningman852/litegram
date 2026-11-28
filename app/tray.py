@@ -86,6 +86,10 @@ class Tray:
 
     def quit(self, *a):
         self.core.quitting = True
+        pend = getattr(self.core, "pending_update", None)
+        if pend and os.path.exists(pend):
+            try: self.core._apply_update(pend, relaunch=False)
+            except Exception: pass
         try: self.icon.stop()
         except Exception: pass
         try:

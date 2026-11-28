@@ -62,12 +62,14 @@
     <aside id="side">
       <div class="side-head">
         <button class="icon-btn" id="btn-menu" title="设置">${ICON.menu}</button>
+        <button class="icon-btn" id="btn-feed" title="频道动态">${ICON.rss}</button>
         <div class="search"><span class="s-ico">${ICON.search}</span><input id="dlg-search" placeholder="搜索聊天，回车搜全网"></div>
       </div>
       <div class="folders" id="folders"></div>
       <div id="dlg-list" class="dlg-list"></div>
       <div class="side-foot">
         <div class="me" id="me-box"></div>
+        <button class="icon-btn" id="btn-downloads" title="下载管理">${ICON.download}</button>
         <button class="icon-btn" id="btn-readall" title="全部标为已读">${ICON.checks}</button>
         <button class="icon-btn" id="btn-theme" title="切换深浅色">${ICON.moon}</button>
       </div>
@@ -79,10 +81,16 @@
         <h3>选一个聊天开始</h3>
         <p class="muted">频道赞助广告已默认屏蔽，关键词过滤在设置里调。</p>
       </div>
+      <div id="feed-view" class="hidden">
+        <header class="chat-head"><div class="ch-left" style="cursor:default"><div class="avatar sm" style="background:linear-gradient(135deg,var(--accent),var(--accent-2))">${ICON.rss}</div><div><div class="ch-title">频道动态</div><div class="ch-sub" id="feed-sub">最近更新的频道，像朋友圈一样刷</div></div></div>
+          <div class="ch-actions"><button class="icon-btn" id="feed-refresh" title="刷新">${ICON.history}</button><button class="icon-btn" id="feed-close" title="关闭">${ICON.x}</button></div></header>
+        <div class="msgs" id="feed-list"><div id="feed-inner" class="feed-inner"></div></div>
+      </div>
       <div id="chat-view" class="hidden">
         <header class="chat-head">
           <div class="ch-left" id="ch-left"></div>
           <div class="ch-actions">
+            <button class="icon-btn" id="btn-autotr" title="自动翻译这个聊天">${ICON.languages}</button>
             <button class="icon-btn" id="btn-find" title="搜索消息">${ICON.search}</button>
             <button class="icon-btn" id="btn-mute" title="静音">${ICON.bell}</button>
             <button class="icon-btn" id="btn-info" title="信息">${ICON.info}</button>
@@ -96,6 +104,7 @@
           <div id="reply-bar" class="reply-bar hidden"><div class="rb-line"></div><div class="rb-body"><b id="rb-title"></b><span id="rb-text"></span></div><button class="icon-btn small" id="rb-close">${ICON.x}</button></div>
           <div class="comp-row">
             <button class="icon-btn" id="btn-attach" title="发送文件">${ICON.clip}</button>
+            <button class="icon-btn" id="btn-tr" title="翻译后再发（右键选语言）">${ICON.globe}</button>
             <textarea id="input" rows="1" placeholder="写消息…  Enter 发送，Shift+Enter 换行"></textarea>
             <button class="send-btn" id="btn-send" title="发送">${ICON.send}</button>
           </div>

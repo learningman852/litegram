@@ -43,7 +43,16 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\LiteGram.exe"; Tasks: desktop
 Name: "{userstartup}\{#AppName}"; Filename: "{app}\LiteGram.exe"; Parameters: "--tray"; Tasks: autostart
 
 [Run]
-Filename: "{app}\LiteGram.exe"; Description: "启动 LiteGram"; Flags: nowait postinstall
+Filename: "{app}\LiteGram.exe"; Description: "启动 LiteGram"; Flags: nowait postinstall; Check: ShouldRun
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
+
+[Code]
+function ShouldRun: Boolean;
+var i: Integer;
+begin
+  Result := True;
+  for i := 1 to ParamCount do
+    if CompareText(ParamStr(i), '/NORUN') = 0 then Result := False;
+end;

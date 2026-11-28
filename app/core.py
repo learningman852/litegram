@@ -39,7 +39,7 @@ DEFAULT_CFG = {
     "ghost": {"no_read": False, "no_typing": False, "offline": False},
     "antirecall": True,
     "translate_to": "zh-CN",
-    "theme": "light", "accent": "#3b82f6", "notify": True, "notify_mentions": True, "auto_update": True, "close_to_tray": True,
+    "theme": "light", "accent": "#3b82f6", "notify": True, "notify_mentions": True, "auto_update": True, "auto_install": True, "close_to_tray": True, "send_translate_to": "en", "auto_tr_chats": [],
 }
 
 
@@ -599,9 +599,51 @@ class Core:
                 self.emit("progress", {"chat": chat_id, "id": msg_id, "p": cur / tot if tot else 0})
             return await self.client.download_media(m, file=dl + os.sep, progress_callback=prog)
         p = self.run(go(), 3600)
-        if p and os.name == "nt":
-            os.startfile(os.path.dirname(p))
+        if p:
+            self._record_download(p, chat_id, msg_id)
+            if os.name == "nt": os.startfile(os.path.dirname(p))
         return p
+
+    def _dl_list_path(self):
+        return os.path.join(DATA, "downloads.json")
+
+    def _record_download(self, path, chat_id, msg_id):
+        try:
+            lst = json.load(open(self._dl_list_path(), encoding="utf-8"))
+        except Exception:
+            lst = []
+        chat = self.entities.get(chat_id)
+        lst = [x for x in lst if x.get("path") != path]
+        lst.insert(0, {"path": path, "name": os.path.basename(path), "size": os.path.getsize(path) if os.path.exists(path) else 0,
+                       "date": time.strftime("%Y-%m-%dT%H:%M:%S"), "chat": chat_id, "chat_title": _name(chat), "msg": msg_id})
+        json.dump(lst[:500], open(self._dl_list_path(), "w", encoding="utf-8"), ensure_ascii=False)
+
+    @safe
+    def list_downloads(self):
+        try:
+            lst = json.load(open(self._dl_list_path(), encoding="utf-8"))
+        except Exception:
+            return []
+        for x in lst: x["exists"] = os.path.exists(x["path"])
+        return lst
+
+    @safe
+    def open_path(self, path, folder=False):
+        if os.name != "nt": return False
+        if folder:
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+        else:
+            os.startfile(path)
+        return True
+
+    @safe
+    def remove_download(self, path, delete_file=False):
+        try: lst = json.load(open(self._dl_list_path(), encoding="utf-8"))
+        except Exception: lst = []
+        lst = [x for x in lst if x.get("path") != path]
+        json.dump(lst, open(self._dl_list_path(), "w", encoding="utf-8"), ensure_ascii=False)
+        if delete_file and os.path.exists(path): os.remove(path)
+        return True
 
     @safe
     def send(self, chat_id, text, reply_to=None):
@@ -696,9 +738,9 @@ class Core:
         return self.store.edits(chat_id, msg_id)
 
     @safe
-    def translate(self, text):
+    def translate(self, text, tl=None):
         import requests
-        tl = self.cfg.get("translate_to") or "zh-CN"
+        tl = tl or self.cfg.get("translate_to") or "zh-CN"
         px = self._proxy_url()
         r = requests.get("https://translate.googleapis.com/translate_a/single",
                          params={"client": "gtx", "sl": "auto", "tl": tl, "dt": "t", "q": text},
@@ -730,6 +772,88 @@ class Core:
                             "members": getattr(e, "participants_count", None)})
             return out
         return self.run(go())
+
+    # ---------- privacy / anti-harassment ----------
+    _PRIV = {
+        "phone": lambda: types.InputPrivacyKeyPhoneNumber(),
+        "find_by_phone": lambda: types.InputPrivacyKeyAddedByPhone(),
+        "invites": lambda: types.InputPrivacyKeyChatInvite(),
+        "calls": lambda: types.InputPrivacyKeyPhoneCall(),
+        "last_seen": lambda: types.InputPrivacyKeyStatusTimestamp(),
+        "photo": lambda: types.InputPrivacyKeyProfilePhoto(),
+        "forwards": lambda: types.InputPrivacyKeyForwards(),
+    }
+
+    @staticmethod
+    def _rules_value(rules):
+        names = {type(r).__name__ for r in rules}
+        if "PrivacyValueAllowAll" in names: return "everybody"
+        if "PrivacyValueAllowContacts" in names: return "contacts"
+        return "nobody"
+
+    @safe
+    def get_privacy(self):
+        async def go():
+            out = {}
+            for k, mk in self._PRIV.items():
+                try:
+                    r = await self.client(functions.account.GetPrivacyRequest(key=mk()))
+                    out[k] = self._rules_value(r.rules)
+                except Exception as e:
+                    log(f"privacy {k}: {e}")
+            try:
+                g = await self.client(functions.account.GetGlobalPrivacySettingsRequest())
+                out["archive_strangers"] = bool(getattr(g, "archive_and_mute_new_noncontact_peers", False))
+            except Exception as e:
+                log(f"global privacy: {e}")
+            return out
+        return self.run(go())
+
+    @safe
+    def set_privacy(self, key, value):
+        async def go():
+            if key == "archive_strangers":
+                g = await self.client(functions.account.GetGlobalPrivacySettingsRequest())
+                g.archive_and_mute_new_noncontact_peers = bool(value)
+                await self.client(functions.account.SetGlobalPrivacySettingsRequest(settings=g))
+                return True
+            rule = {"everybody": types.InputPrivacyValueAllowAll(), "contacts": types.InputPrivacyValueAllowContacts(),
+                    "nobody": types.InputPrivacyValueDisallowAll()}[value]
+            await self.client(functions.account.SetPrivacyRequest(key=self._PRIV[key](), rules=[rule]))
+            return True
+        return self.run(go())
+
+    # ---------- channel feed ----------
+    @safe
+    def get_feed(self, per=6, max_channels=40, include_muted=True):
+        async def go():
+            chans = []
+            async for d in self.client.iter_dialogs(limit=None):
+                e = d.entity
+                if isinstance(e, types.Channel) and e.broadcast and not d.archived:
+                    self.entities[d.id] = e
+                    if not include_muted and self.muted.get(d.id): continue
+                    chans.append(d)
+            chans.sort(key=lambda d: d.date or 0, reverse=True)
+            chans = chans[:max_channels]
+            sem = asyncio.Semaphore(5)
+            out = []
+
+            async def one(d):
+                async with sem:
+                    try:
+                        ms = await self.client.get_messages(d.entity, limit=per)
+                    except Exception as e:
+                        log(f"feed {d.id}: {e}"); return
+                    for m in ms:
+                        x = self._msg(m)
+                        if x.get("service"): continue
+                        x["chat"] = d.id; x["chat_title"] = d.name; x["has_photo"] = bool(getattr(d.entity, "photo", None))
+                        out.append(x)
+            await asyncio.gather(*(one(d) for d in chans))
+            out.sort(key=lambda x: x["date"] or "", reverse=True)
+            return out
+        return self.run(go(), 180)
 
     @safe
     def toggle_mute(self, chat_id, mute):
@@ -783,60 +907,52 @@ class Core:
                 "has_update": bool(asset) and self._vtuple(latest) > self._vtuple(VERSION),
                 "url": asset and asset["browser_download_url"], "size": asset and asset["size"]}
 
-    @safe
-    def do_update(self, url):
+    def _download_update(self, url, quiet=False):
         import requests
         if not getattr(sys, "frozen", False):
             raise Exception("开发模式下不能自更新，请用打包好的 exe")
         px = self._proxy_url()
-        exe = sys.executable
         installed = self._installed()
         new = os.path.join(tempfile.gettempdir(), "LiteGram-Setup.exe" if installed else "LiteGram_update.exe")
+        part = new + ".part"
         with requests.get(url, stream=True, timeout=30, proxies={"http": px, "https": px} if px else None) as r:
             r.raise_for_status()
             total = int(r.headers.get("content-length") or 0); got = 0; last = 0
-            with open(new, "wb") as f:
+            with open(part, "wb") as f:
                 for chunk in r.iter_content(256 * 1024):
                     f.write(chunk); got += len(chunk)
-                    if time.time() - last > 0.2:
+                    if not quiet and time.time() - last > 0.2:
                         last = time.time(); self.emit("update_progress", {"p": got / total if total else 0, "got": got, "total": total})
-        if total and os.path.getsize(new) != total:
+        if total and os.path.getsize(part) != total:
             raise Exception("下载不完整，请重试")
-        with open(new, "rb") as f:
+        with open(part, "rb") as f:
             if f.read(2) != b"MZ": raise Exception("下载到的不是 exe，请重试")
-        self.emit("update_progress", {"p": 1, "got": total, "total": total})
-        if installed:
-            # Inno Setup: silent upgrade in place, then it relaunches the app (postinstall entry)
-            bat = os.path.join(tempfile.gettempdir(), "litegram_update.bat")
-            with open(bat, "w", encoding="gbk", errors="ignore") as f:
-                f.write(f"""@echo off
-:wait
-tasklist /FI "PID eq {os.getpid()}" | find "{os.getpid()}" >nul && (timeout /t 1 /nobreak >nul & goto wait)
-"{new}" /SILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL
-del "%~f0"
-""")
-            subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000 | 0x00000008, close_fds=True)
-            def bye2():
-                time.sleep(0.5)
-                try:
-                    if self.client: self.run(self.client.disconnect(), 5)
-                except Exception: pass
-                os._exit(0)
-            threading.Thread(target=bye2, daemon=True).start()
-            return True
+        os.replace(part, new)
+        if not quiet: self.emit("update_progress", {"p": 1, "got": total, "total": total})
+        return new
+
+    def _apply_update(self, new, relaunch=True):
+        exe = sys.executable
+        pid = os.getpid()
         bat = os.path.join(tempfile.gettempdir(), "litegram_update.bat")
-        with open(bat, "w", encoding="gbk", errors="ignore") as f:
-            f.write(f"""@echo off
-chcp 65001 >nul
-:wait
-tasklist /FI "PID eq {os.getpid()}" | find "{os.getpid()}" >nul && (timeout /t 1 /nobreak >nul & goto wait)
-set n=0
+        wait = f""":wait
+tasklist /FI "PID eq {pid}" | find "{pid}" >nul && (timeout /t 1 /nobreak >nul & goto wait)
+"""
+        if self._installed():
+            # Inno postinstall entry relaunches the app after a /SILENT install; /VERYSILENT skips it? No: postinstall runs unless skipifsilent.
+            body = f'"{new}" /SILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL\n' if relaunch else \
+                   f'"{new}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /NORUN\n'
+        else:
+            body = f"""set n=0
 :retry
 move /y "{new}" "{exe}" >nul 2>&1 || (set /a n+=1 & timeout /t 1 /nobreak >nul & if %n% lss 15 goto retry)
-start "" "{exe}"
-del "%~f0"
-""")
-        subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000 | 0x00000008, close_fds=True)  # no window, detached
+""" + (f'start "" "{exe}"\n' if relaunch else "")
+        with open(bat, "w", encoding="gbk", errors="ignore") as f:
+            f.write("@echo off\n" + wait + body + 'del "%~f0"\n')
+        subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000 | 0x00000008, close_fds=True)
+        log(f"apply update {new} relaunch={relaunch}")
+
+    def _exit_soon(self):
         def bye():
             time.sleep(0.5)
             try:
@@ -844,6 +960,28 @@ del "%~f0"
             except Exception: pass
             os._exit(0)
         threading.Thread(target=bye, daemon=True).start()
+
+    @safe
+    def do_update(self, url):
+        new = self._download_update(url)
+        self._apply_update(new, relaunch=True)
+        self._exit_soon()
+        return True
+
+    @safe
+    def prefetch_update(self, url, version):
+        """Background download for automatic updates; installs on next quit or when the user clicks restart."""
+        new = self._download_update(url, quiet=True)
+        self.pending_update = new
+        self.emit("update_ready", {"version": version})
+        return True
+
+    @safe
+    def restart_to_update(self):
+        new = getattr(self, "pending_update", None)
+        if not new or not os.path.exists(new): raise Exception("更新包不见了，请重新检查更新")
+        self._apply_update(new, relaunch=True)
+        self._exit_soon()
         return True
 
     @safe
