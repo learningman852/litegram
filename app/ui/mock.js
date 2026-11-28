@@ -36,6 +36,6 @@
     get_dialogs: a => ok(a ? [] : dialogs), get_messages: (id) => ok(msgs[id] || msgs[103]), avatar: () => ok(null), media: () => ok(null),
     mark_read: () => ok('ghost'), save_config: () => ok({ reconnect: false }), chat_info: id => ok({ id, raw_id: id, username: 'pythoncn', about: 'Python 中文交流群，禁止广告', members: 48210 }),
     typing: () => ok(true), send: (c, t) => ok({ id: Date.now(), out: true, text: t, date: new Date().toISOString() }), start_qr: () => ok({ svg: '<svg></svg>' }),
-    edit_history: () => ok([{ text: '可以开源吗', date: iso(30) }, { text: '可以开源吗？想看看', date: iso(29.5) }]), translate: t => ok('（译文）' + t), toast: () => ok(true), open_url: () => ok(true),
+    edit_history: () => ok([{ text: '可以开源吗', date: iso(30) }, { text: '可以开源吗？想看看', date: iso(29.5) }]), translate: t => ok('（译文）' + t), toast: () => ok(true), open_url: () => ok(true), version: () => ok({ version: '1.2.0' }), set_unread: () => ok(true), check_update: () => ok({ current: '1.1.0', latest: '1.2.0', has_update: true, notes: '- 新增软件内更新\n- 新增托盘图标', size: 17900000, url: 'x' }), do_update: () => ok(true),
   };
 })();

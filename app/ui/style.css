@@ -233,3 +233,4 @@ mark{background:color-mix(in srgb,var(--warn) 45%,transparent);color:inherit;bor
 .hist-item small{display:block;color:var(--muted);margin-bottom:4px}
 .pick-list{overflow-y:auto;max-height:52vh;margin-top:10px}
 .row2>label,.row3>label{min-width:0} .row2 input,.row3 input,.row3 select,.row2 select{width:100%;min-width:0}
+.modal-card{position:relative}

@@ -108,6 +108,7 @@ window.addEventListener('DOMContentLoaded', () => {
 });
 async function boot() {
   const st = await call('get_state');
+  try { S.ver = (await call('version')).version; } catch { S.ver = ''; }
   S.cfg = st.cfg; applyTheme();
   bindStatic();
   if (!st.has_api) return showAuth('api');
@@ -158,6 +159,7 @@ async function enterMain() {
   renderMe(); renderFolders();
   $('#dlg-list').innerHTML = Array(9).fill('<div class="dlg"><div class="avatar skeleton"></div><div class="d-body"><div class="skeleton" style="height:12px;width:60%;border-radius:6px"></div><div class="skeleton" style="height:10px;width:85%;border-radius:6px;margin-top:8px"></div></div></div>').join('');
   await loadDialogs();
+  if (S.cfg.auto_update !== false) setTimeout(() => checkUpdate(false), 6000);
 }
 function renderMe() {
   const m = S.me || {};
@@ -169,7 +171,10 @@ async function loadDialogs() {
   b.forEach(d => d.archived = true);
   S.dialogs = [...a, ...b]; renderFolders(); renderDialogs();
 }
+let _unreadT;
+function pushUnread() { clearTimeout(_unreadT); _unreadT = setTimeout(() => { const n = S.dialogs.filter(d => !d.archived && !d.muted).reduce((a, d) => a + (d.unread || 0), 0); API.set_unread && API.set_unread(n); document.title = n ? `(${n}) LiteGram` : 'LiteGram'; }, 300); }
 function renderFolders() {
+  pushUnread();
   const cnt = k => S.dialogs.filter(d => folderMatch(d, k) && d.unread && !d.muted).length;
   $('#folders').innerHTML = FOLDERS.map(([k, n]) => { const c = k === 'all' || k === 'archived' ? 0 : cnt(k); return `<button class="folder ${S.folder === k ? 'on' : ''}" data-f="${k}">${n}${c ? `<span class="cnt">${c}</span>` : ''}</button>`; }).join('');
 }
@@ -487,11 +492,15 @@ function drawSet() {
     h = `<h2>存储与账号</h2><p class="desc">登录信息、配置和防撤回数据库都在本机。</p>
     <div class="card" style="padding:14px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" id="s-open-dir">打开数据文件夹</button><button class="btn small" id="s-clear">清理图片/头像缓存</button><button class="btn small" id="s-readall">全部聊天标为已读</button></div>
     <div class="card" style="padding:14px"><b>${esc(S.me?.name || '')}</b><p class="muted small">${S.me?.username ? '@' + esc(S.me.username) + ' · ' : ''}ID ${S.me?.id || ''}</p><button class="btn small danger" id="s-logout" style="margin-top:10px">退出登录</button></div>
-    <p class="muted small">LiteGram 1.0 · 基于 Telethon · 界面 WebView2</p>`;
+    <div class="card"><div class="opt"><div class="ot"><b>LiteGram v${esc(S.ver || '')}</b><small id="upd-status">基于 Telethon · 界面 WebView2</small></div><button class="btn small primary" id="s-check-upd">检查更新</button></div>
+    <div class="opt"><div class="ot"><b>启动时自动检查更新</b><small>有新版本会提示，一键下载替换并重启</small></div><input type="checkbox" class="switch" id="s-auto-upd" ${S.cfg.auto_update !== false ? 'checked' : ''}></div>
+    <div class="opt"><div class="ot"><b>关闭窗口时最小化到托盘</b><small>右下角托盘图标常驻，有未读时带红点；右键托盘图标可退出</small></div><input type="checkbox" class="switch" id="s-tray" ${S.cfg.close_to_tray !== false ? 'checked' : ''}></div></div>`;
   }
   const dirty = ['filter', 'ghost', 'shield', 'look', 'net'].includes(setTab);
   b.innerHTML = `<button class="icon-btn close-x" id="set-close">${ICON.x}</button>` + h + (dirty ? `<div class="set-foot"><button class="btn ghost" id="set-cancel">取消</button><button class="btn primary" id="set-save">保存</button></div>` : '');
   bindSet(b);
+  const quick = (id, key) => { const el = $('#' + id); if (el) el.onchange = async () => { S.cfg[key] = el.checked; draft[key] = el.checked; await tryCall('save_config', { [key]: el.checked }); }; };
+  quick('s-auto-upd', 'auto_update'); quick('s-tray', 'close_to_tray');
 }
 function readSet() {
   const v = id => $('#' + id), f = draft.filters;
@@ -516,6 +525,7 @@ function bindSet(b) {
     if (t.id === 's-open-dir') return tryCall('open_data_dir');
     if (t.id === 's-clear') { const n = await tryCall('clear_cache'); S.avatars.clear(); S.media.clear(); return toast('已清理', `${n} 个缓存文件`); }
     if (t.id === 's-readall') return readAll();
+    if (t.id === 's-check-upd') return checkUpdate(true);
     if (t.id === 's-logout') { if (confirm('确定退出登录？')) { await tryCall('logout'); location.reload(); } return; }
     if (t.id === 'set-save') {
       readSet(); draft.filters.rules = draft.filters.rules.filter(r => r.pattern);
@@ -528,6 +538,28 @@ function bindSet(b) {
   };
 }
 async function readAll() { toast('正在把所有聊天标为已读…'); const n = await tryCall('read_all'); if (n !== undefined) { S.dialogs.forEach(d => { d.unread = 0; d.mentions = 0; }); renderDialogs(); renderFolders(); toast('完成', `${n} 个聊天已读`); } }
+
+// ---------- self update ----------
+async function checkUpdate(manual) {
+  let r;
+  try { r = await call('check_update'); } catch (e) { if (manual) toast('检查更新失败', e.message, 'err'); return; }
+  const st = $('#upd-status');
+  if (!r.has_update) { if (st) st.textContent = '已是最新版本'; if (manual) toast('已是最新版本', 'v' + r.current); return; }
+  if (!manual && S.cfg.skip_version === r.latest) return;
+  modalSmall(`<h2 style="font-size:17px">发现新版本 v${esc(r.latest)}</h2><p class="muted small" style="margin-top:4px">当前 v${esc(r.current)} · ${fmtSize(r.size)}</p>
+    <div class="hist-item" style="max-height:220px;overflow:auto">${esc(r.notes || '修复与改进')}</div>
+    <div id="upd-bar-wrap" class="hidden" style="margin-top:14px;background:var(--hover);border-radius:6px;overflow:hidden;height:8px"><div id="upd-bar" class="upload" style="width:0;height:8px"></div></div>
+    <p id="upd-msg" class="muted small" style="margin-top:6px"></p>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn ghost" id="upd-skip">跳过此版本</button><button class="btn ghost" id="upd-later">以后再说</button><button class="btn primary" id="upd-go">立即更新</button></div>`);
+  $('#upd-later').onclick = closeModal;
+  $('#upd-skip').onclick = async () => { S.cfg.skip_version = r.latest; await tryCall('save_config', { skip_version: r.latest }); closeModal(); };
+  $('#upd-go').onclick = async () => {
+    $('#upd-go').disabled = true; $('#upd-skip').disabled = true; $('#upd-later').disabled = true;
+    $('#upd-bar-wrap').classList.remove('hidden'); $('#upd-msg').textContent = '正在下载…';
+    try { await call('do_update', r.url); $('#upd-msg').textContent = '下载完成，正在重启…'; }
+    catch (e) { $('#upd-msg').textContent = '更新失败：' + e.message; $('#upd-go').disabled = false; $('#upd-later').disabled = false; }
+  };
+}
 
 // ---------- live events ----------
 window.onCore = ev => {
@@ -573,6 +605,7 @@ window.onCore = ev => {
     }
     case 'mute': { const dl = S.dialogs.find(x => x.id === d.chat); if (dl) { dl.muted = d.muted; renderDialogs(); renderFolders(); if (S.cur === dl) renderHead(); } break; }
     case 'mute_defaults': loadDialogs(); break;
+    case 'update_progress': { const b = $('#upd-bar'); if (b) b.style.width = (d.p * 100) + '%'; const m = $('#upd-msg'); if (m && d.total) m.textContent = `正在下载… ${fmtSize(d.got)} / ${fmtSize(d.total)}`; break; }
     case 'upload': { let u = $('#upbar'); if (!u) { u = document.createElement('div'); u.id = 'upbar'; u.className = 'upload'; $('.composer').prepend(u); } u.style.width = (d.p * 100) + '%'; if (d.p >= 1) setTimeout(() => u.remove(), 600); break; }
   }
 };

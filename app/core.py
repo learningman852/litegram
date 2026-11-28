@@ -2,6 +2,8 @@
 import asyncio, base64, json, os, sqlite3, threading, time, traceback, webbrowser, mimetypes
 from datetime import timezone, datetime
 
+import sys, subprocess, tempfile
+from version import VERSION, REPO
 from telethon import TelegramClient, events, utils, functions, types
 from telethon.errors import SessionPasswordNeededError, PhoneCodeInvalidError, PasswordHashInvalidError
 
@@ -26,7 +28,7 @@ DEFAULT_CFG = {
     "ghost": {"no_read": False, "no_typing": False, "offline": False},
     "antirecall": True,
     "translate_to": "zh-CN",
-    "theme": "light", "accent": "#3b82f6", "notify": True, "notify_mentions": True,
+    "theme": "light", "accent": "#3b82f6", "notify": True, "notify_mentions": True, "auto_update": True, "close_to_tray": True,
 }
 
 
@@ -682,6 +684,87 @@ class Core:
             try: os.remove(os.path.join(DATA, "cache", f)); n += 1
             except Exception: pass
         return n
+
+    # ---------- self update ----------
+    @staticmethod
+    def _vtuple(v):
+        try: return tuple(int(x) for x in str(v).lstrip("vV").split("."))
+        except Exception: return (0,)
+
+    @safe
+    def version(self):
+        return {"version": VERSION, "frozen": bool(getattr(sys, "frozen", False))}
+
+    @safe
+    def check_update(self):
+        import requests
+        px = self._proxy_url()
+        r = requests.get(f"https://api.github.com/repos/{REPO}/releases/latest", timeout=15,
+                         headers={"Accept": "application/vnd.github+json"}, proxies={"http": px, "https": px} if px else None)
+        if r.status_code == 404:
+            return {"current": VERSION, "latest": VERSION, "has_update": False}
+        r.raise_for_status()
+        j = r.json()
+        asset = next((a for a in j.get("assets", []) if a["name"].lower().endswith(".exe")), None)
+        latest = j.get("tag_name", "").lstrip("vV")
+        return {"current": VERSION, "latest": latest, "notes": j.get("body") or "", "date": j.get("published_at"),
+                "has_update": bool(asset) and self._vtuple(latest) > self._vtuple(VERSION),
+                "url": asset and asset["browser_download_url"], "size": asset and asset["size"]}
+
+    @safe
+    def do_update(self, url):
+        import requests
+        if not getattr(sys, "frozen", False):
+            raise Exception("开发模式下不能自更新，请用打包好的 exe")
+        px = self._proxy_url()
+        exe = sys.executable
+        new = os.path.join(tempfile.gettempdir(), "LiteGram_update.exe")
+        with requests.get(url, stream=True, timeout=30, proxies={"http": px, "https": px} if px else None) as r:
+            r.raise_for_status()
+            total = int(r.headers.get("content-length") or 0); got = 0; last = 0
+            with open(new, "wb") as f:
+                for chunk in r.iter_content(256 * 1024):
+                    f.write(chunk); got += len(chunk)
+                    if time.time() - last > 0.2:
+                        last = time.time(); self.emit("update_progress", {"p": got / total if total else 0, "got": got, "total": total})
+        if total and os.path.getsize(new) != total:
+            raise Exception("下载不完整，请重试")
+        with open(new, "rb") as f:
+            if f.read(2) != b"MZ": raise Exception("下载到的不是 exe，请重试")
+        self.emit("update_progress", {"p": 1, "got": total, "total": total})
+        bat = os.path.join(tempfile.gettempdir(), "litegram_update.bat")
+        with open(bat, "w", encoding="gbk", errors="ignore") as f:
+            f.write(f"""@echo off
+chcp 65001 >nul
+:wait
+tasklist /FI "PID eq {os.getpid()}" | find "{os.getpid()}" >nul && (timeout /t 1 /nobreak >nul & goto wait)
+set n=0
+:retry
+move /y "{new}" "{exe}" >nul 2>&1 || (set /a n+=1 & timeout /t 1 /nobreak >nul & if %n% lss 15 goto retry)
+start "" "{exe}"
+del "%~f0"
+""")
+        subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000 | 0x00000008, close_fds=True)  # no window, detached
+        def bye():
+            time.sleep(0.5)
+            try:
+                if self.client: self.run(self.client.disconnect(), 5)
+            except Exception: pass
+            os._exit(0)
+        threading.Thread(target=bye, daemon=True).start()
+        return True
+
+    @safe
+    def set_unread(self, n):
+        t = getattr(self, "tray", None)
+        if t: t.set_unread(n)
+        return True
+
+    @safe
+    def hide_to_tray(self):
+        t = getattr(self, "tray", None)
+        if t and t.icon: t.hide(); return True
+        return False
 
     @safe
     def open_data_dir(self):

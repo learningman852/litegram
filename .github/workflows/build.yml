@@ -19,17 +19,29 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       - name: Smoke test imports
-        run: python -c "import sys; sys.path.insert(0,'app'); import core, main, webview, telethon, cryptg, qrcode, windows_toasts; print('imports ok')"
+        run: python -c "import sys; sys.path.insert(0,'app'); import core, main, tray, webview, telethon, cryptg, qrcode, windows_toasts, pystray, pystray._win32; print('imports ok')"
       - name: Build exe
-        run: pyinstaller --noconfirm --onefile --windowed --name LiteGram --icon app/icon.ico --add-data "app/ui;ui" --collect-submodules windows_toasts --collect-all webview app/main.py
+        run: pyinstaller --noconfirm --onefile --windowed --name LiteGram --icon app/icon.ico --add-data "app/ui;ui" --add-data "app/icon.ico;." --hidden-import pystray._win32 --collect-submodules windows_toasts --collect-all webview app/main.py
       - uses: actions/upload-artifact@v4
         with:
           name: LiteGram-windows
           path: dist/LiteGram.exe
+      - name: Read version
+        id: ver
+        shell: bash
+        run: |
+          v=$(python -c "import sys; sys.path.insert(0,'app'); from version import VERSION; print(VERSION)")
+          echo "v=$v" >> $GITHUB_OUTPUT
+          if git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null; then echo "new=0" >> $GITHUB_OUTPUT; else echo "new=1" >> $GITHUB_OUTPUT; fi
+          if [ -f CHANGELOG.md ]; then awk "/^## v$v/{f=1;next} /^## /{f=0} f" CHANGELOG.md > notes.txt; fi
+          [ -s notes.txt ] || git log -1 --pretty=%B > notes.txt
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.ref == 'refs/heads/main' && steps.ver.outputs.new == '1'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.ver.outputs.v }}
+          name: LiteGram v${{ steps.ver.outputs.v }}
+          body_path: notes.txt
           files: dist/LiteGram.exe
       - name: Publish exe to build branch
         if: github.ref == 'refs/heads/main'

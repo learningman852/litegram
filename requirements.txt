@@ -3,6 +3,8 @@ cryptg
 python-socks[asyncio]
 pywebview>=5.3
 qrcode
+pystray
+pillow
 requests[socks]
 windows-toasts; sys_platform == "win32"
 pyinstaller>=6.10
