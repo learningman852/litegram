@@ -1,3 +1,4 @@
+import re
 """LiteGram core: Telethon client running on its own asyncio loop, exposed to the UI."""
 import asyncio, base64, json, os, sqlite3, threading, time, traceback, webbrowser, mimetypes
 from datetime import timezone, datetime
@@ -1040,6 +1041,45 @@ class Core:
             ms = ms if isinstance(ms, list) else [ms]
             return [self._msg(m) for m in ms]
         return self.run(go(), 3600)
+
+    @safe
+    def send_blobs(self, chat_id, files, caption="", reply_to=None, as_file=False):
+        """Send pasted / dropped files. files: [{name, b64}] or [{name, url}] (an <img> copied from a web page)."""
+        import base64, tempfile, requests
+        tmp = os.path.join(DATA, "paste"); os.makedirs(tmp, exist_ok=True)
+        paths = []
+        for i, f in enumerate(files):
+            name = re.sub(r'[\\/:*?"<>|]', "_", f.get("name") or f"paste_{int(time.time())}_{i}.png")
+            if f.get("b64"):
+                data = base64.b64decode(f["b64"].split(",", 1)[-1])
+            elif f.get("url"):
+                px = self._proxy_url()
+                r = requests.get(f["url"], timeout=30, proxies={"http": px, "https": px} if px else None,
+                                 headers={"User-Agent": "Mozilla/5.0", "Referer": f.get("referer") or f["url"]})
+                r.raise_for_status(); data = r.content
+                ct = r.headers.get("content-type", "")
+                if "." not in name[-6:]:
+                    name += {"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp"}.get(ct.split(";")[0], ".jpg")
+            else:
+                continue
+            p = os.path.join(tmp, name)
+            with open(p, "wb") as fh: fh.write(data)
+            paths.append(p)
+        if not paths: raise Exception("剪贴板里没有能发送的图片或文件")
+
+        async def go():
+            e = await self._entity(chat_id)
+            def prog(cur, tot): self.emit("upload", {"chat": chat_id, "p": cur / tot if tot else 0})
+            ms = await self.client.send_file(e, paths if len(paths) > 1 else paths[0], caption=caption or None,
+                                             reply_to=reply_to, force_document=as_file, progress_callback=prog)
+            ms = ms if isinstance(ms, list) else [ms]
+            return [self._msg(m) for m in ms]
+        try:
+            return self.run(go(), 3600)
+        finally:
+            for p in paths:
+                try: os.remove(p)
+                except Exception: pass
 
     @safe
     def edit(self, chat_id, msg_id, text):

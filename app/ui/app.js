@@ -1011,6 +1011,37 @@ async function doSend() {
   const m = await tryCall('send', id, text, reply);
   if (m && S.cur && S.cur.id === id && !S.msgs.some(x => x.id === m.id)) { S.msgs.push(m); renderMsgs(true); upsertDialog(id, m); }
 }
+// ---------- paste / drop images & files ----------
+const readB64 = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); });
+async function filesFromTransfer(dt) {
+  const out = [];
+  for (const it of dt.items || []) if (it.kind === 'file') { const f = it.getAsFile(); if (f) out.push({ name: f.name && f.name !== 'image.png' ? f.name : `paste_${Date.now()}${out.length}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, b64: await readB64(f), type: f.type, size: f.size }); }
+  if (!out.length) {
+    // copied from a web page: the clipboard holds HTML with <img src>, not the picture itself
+    const html = dt.getData && dt.getData('text/html');
+    if (html) { const doc = new DOMParser().parseFromString(html, 'text/html'); [...doc.images].map(i => i.getAttribute('src')).filter(u => u && /^(https?:|data:image)/.test(u)).slice(0, 10).forEach((u, k) => out.push(u.startsWith('data:') ? { name: `paste_${Date.now()}${k}.png`, b64: u, type: 'image/png' } : { name: (u.split('?')[0].split('/').pop() || `web_${k}`).slice(-60), url: u, type: 'image/web' })); }
+  }
+  return out;
+}
+function pasteDialog(files) {
+  if (!S.cur || !files.length) return;
+  const imgs = files.every(f => (f.type || '').startsWith('image'));
+  modalSmall(`<h2 style="font-size:17px">发送 ${files.length} 个${imgs ? '图片' : '文件'}到「${esc(S.cur.title.slice(0, 16))}」</h2>
+    <div class="paste-grid">${files.map(f => (f.type || '').startsWith('image') ? `<div class="paste-th" style="background-image:url('${f.b64 || f.url}')"></div>` : `<div class="paste-th file">${ICON.file}<small>${esc(f.name)}</small></div>`).join('')}</div>
+    <textarea id="paste-cap" rows="2" placeholder="加个说明（可不填）" style="width:100%;margin-top:10px">${esc($('#input').value)}</textarea>
+    ${imgs ? `<label class="switch-line" style="font-size:13px;margin-top:8px"><span>按文件发送（不压缩原图）</span><input type="checkbox" id="paste-asfile" class="switch"></label>` : ''}
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn ghost" onclick="closeModal()">取消</button><button class="btn primary" id="paste-send">发送</button></div>`);
+  const cap = $('#paste-cap'); cap.focus();
+  const go = async () => {
+    const btn = $('#paste-send'); btn.disabled = true; btn.textContent = '发送中…';
+    const r = await tryCall('send_blobs', S.cur.id, files.map(f => ({ name: f.name, b64: f.b64, url: f.url })), cap.value.trim(), S.reply, imgs ? !!($('#paste-asfile') || {}).checked : true);
+    closeModal(); if (!r) return;
+    $('#input').value = ''; autoGrow(); S.reply = null; $('#reply-bar').classList.add('hidden');
+    r.forEach(m => { if (!S.msgs.some(x => x.id === m.id)) S.msgs.push(m); }); renderMsgs(true);
+  };
+  $('#paste-send').onclick = go;
+  cap.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); go(); } };
+}
 function autoGrow() { const ta = $('#input'); ta.style.height = 'auto'; ta.style.height = Math.min(180, ta.scrollHeight) + 'px'; }
 let lastTyping = 0;
 function setReply(m, editing) {
@@ -1457,6 +1488,21 @@ function bindStatic() {
   ta.addEventListener('input', () => { autoGrow(); if (S.cur && Date.now() - lastTyping > 5000) { lastTyping = Date.now(); API.typing(S.cur.id); } });
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(); } if (e.key === 'ArrowUp' && !ta.value) { const m = [...S.msgs].reverse().find(x => x.out && !x.media && !x.deleted); if (m) { e.preventDefault(); setReply(m, true); } } });
   $('#btn-send').onclick = doSend;
+  $('#input').addEventListener('paste', async e => {
+    const dt = e.clipboardData; if (!dt) return;
+    const hasFile = [...(dt.items || [])].some(i => i.kind === 'file');
+    const html = dt.getData('text/html') || '';
+    if (!hasFile && !/<img/i.test(html)) return;          // plain text: normal paste
+    if (!hasFile && dt.getData('text/plain').trim() && !/^\s*<img/i.test(html.replace(/<(meta|html|body|!--)[^>]*>/gi, '').trim())) {
+      // text with pictures mixed in: paste the text, offer the pictures
+      const files = await filesFromTransfer(dt); if (files.length) setTimeout(() => pasteDialog(files), 50); return;
+    }
+    e.preventDefault(); pasteDialog(await filesFromTransfer(dt));
+  });
+  const cv = $('#chat');
+  cv.addEventListener('dragover', e => { if (S.cur && [...e.dataTransfer.types].includes('Files')) { e.preventDefault(); cv.classList.add('drop-on'); } });
+  cv.addEventListener('dragleave', e => { if (e.target === cv || !cv.contains(e.relatedTarget)) cv.classList.remove('drop-on'); });
+  cv.addEventListener('drop', async e => { cv.classList.remove('drop-on'); if (!S.cur) return; e.preventDefault(); pasteDialog(await filesFromTransfer(e.dataTransfer)); });
   $('#rb-close').onclick = () => { if (S.editing) { $('#input').value = ''; autoGrow(); } S.reply = S.editing = null; $('#reply-bar').classList.add('hidden'); };
   $('#btn-attach').onclick = async () => { if (!S.cur) return; const cap = $('#input').value.trim(); const ms = await tryCall('send_files', S.cur.id, cap); if (ms) { if (cap) { $('#input').value = ''; autoGrow(); } ms.forEach(m => { if (!S.msgs.some(x => x.id === m.id)) S.msgs.push(m); }); renderMsgs(true); upsertDialog(S.cur.id, ms[ms.length - 1]); } };
   $('#btn-tr').onclick = translateInput; $('#btn-tr').oncontextmenu = chooseSendLang;

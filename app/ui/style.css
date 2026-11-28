@@ -422,3 +422,11 @@ body.cmt-open .cmt-comp textarea{background:var(--panel);box-shadow:var(--shadow
 
 .cmt-blur{filter:blur(22px) saturate(.6);cursor:pointer;transition:filter .2s;position:relative}
 .cmt-blur *{pointer-events:none}
+
+.paste-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;margin-top:12px;max-height:46vh;overflow:auto}
+.paste-th{aspect-ratio:1;border-radius:10px;background:var(--hover) center/cover no-repeat}
+.paste-th.file{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:8px;text-align:center}
+.paste-th.file svg{width:30px;height:30px;color:var(--accent)} .paste-th.file small{font-size:11px;word-break:break-all;color:var(--muted)}
+#paste-cap{border:1px solid var(--line);background:var(--panel-2);border-radius:12px;padding:9px 12px;resize:none;outline:none;color:var(--text);font-size:14px}
+#chat.drop-on::after{content:"松开发送到这个聊天";position:absolute;inset:12px;border:2px dashed var(--accent);border-radius:18px;background:color-mix(in srgb,var(--accent) 10%,transparent);display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:600;color:var(--accent);pointer-events:none;z-index:30}
+#chat{position:relative}
