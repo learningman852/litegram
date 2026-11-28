@@ -1166,6 +1166,124 @@ class Core:
     def open_url(self, url):
         webbrowser.open(url); return True
 
+    # ---------- tg:// and t.me links (default Telegram client) ----------
+    @staticmethod
+    def _parse_link(link):
+        from urllib.parse import urlparse, parse_qs, unquote
+        link = unquote((link or "").strip().strip('"'))
+        u = urlparse(link if "://" in link else "https://" + link)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.scheme == "tg":
+            act = u.netloc or u.path.strip("/")
+            if act == "resolve":
+                return {"username": q.get("domain"), "post": q.get("post"), "phone": q.get("phone"), "start": q.get("start")}
+            if act == "join": return {"invite": q.get("invite")}
+            if act == "privatepost": return {"channel": q.get("channel"), "post": q.get("post")}
+            if act in ("openmessage", "user"): return {"user_id": q.get("user_id") or q.get("id"), "chat_id": q.get("chat_id")}
+            if act == "addstickers": return {"web": f"https://t.me/addstickers/{q.get('set', '')}"}
+            if act in ("msg_url", "share"): return {"share": q.get("url", "") + (" " + q["text"] if q.get("text") else "")}
+            return {"web": "https://t.me/" + act}
+        parts = [p for p in u.path.split("/") if p]
+        if u.netloc.endswith("telegram.me") or u.netloc.endswith("t.me") or u.netloc.endswith("telegram.dog"):
+            if not parts: return {}
+            if parts[0].startswith("+"): return {"invite": parts[0][1:]}
+            if parts[0] == "joinchat" and len(parts) > 1: return {"invite": parts[1]}
+            if parts[0] == "c" and len(parts) > 1: return {"channel": parts[1], "post": parts[2] if len(parts) > 2 else None}
+            if parts[0] in ("s",) and len(parts) > 1: parts = parts[1:]
+            if parts[0] in ("addstickers", "addemoji", "proxy", "socks", "share"): return {"web": link}
+            return {"username": parts[0], "post": parts[1] if len(parts) > 1 and parts[1].isdigit() else None}
+        return {}
+
+    @safe
+    def open_link(self, link):
+        """Resolve a tg:// or t.me link to something the UI can open."""
+        info = self._parse_link(link)
+        async def go():
+            if info.get("invite"):
+                r = await self.client(functions.messages.CheckChatInviteRequest(info["invite"]))
+                if isinstance(r, (types.ChatInviteAlready, types.ChatInvitePeek)):
+                    e = r.chat; pid = utils.get_peer_id(e); self.entities[pid] = e
+                    return {"id": pid, "title": _name(e)}
+                return {"invite": info["invite"], "title": r.title, "members": r.participants_count,
+                        "channel": bool(r.broadcast), "about": getattr(r, "about", "") or ""}
+            if info.get("username"):
+                e = await self.client.get_entity(info["username"])
+            elif info.get("phone"):
+                e = await self.client.get_entity("+" + info["phone"].lstrip("+"))
+            elif info.get("channel"):
+                e = await self.client.get_entity(types.PeerChannel(int(info["channel"])))
+            elif info.get("user_id"):
+                e = await self.client.get_entity(int(info["user_id"]))
+            else:
+                return {"web": info.get("web"), "share": info.get("share")}
+            pid = utils.get_peer_id(e); self.entities[pid] = e
+            kind = "user" if isinstance(e, types.User) else ("channel" if getattr(e, "broadcast", False) else "group")
+            return {"id": pid, "title": _name(e), "kind": kind, "post": int(info["post"]) if info.get("post") else None,
+                    "start": info.get("start"), "bot": bool(getattr(e, "bot", False))}
+        return self.run(go())
+
+    @safe
+    def join_invite(self, invite):
+        async def go():
+            r = await self.client(functions.messages.ImportChatInviteRequest(invite))
+            e = r.chats[0]; pid = utils.get_peer_id(e); self.entities[pid] = e
+            return {"id": pid, "title": _name(e)}
+        return self.run(go())
+
+    @safe
+    def pending_link(self):
+        l, self._pending_link = getattr(self, "_pending_link", None), None
+        return l
+
+    def handle_link(self, link):
+        """Called from the IPC server / command line: bring the window up and let the UI open the link."""
+        self._pending_link = link
+        try:
+            if getattr(self, "tray", None): self.tray.show()
+        except Exception: pass
+        self.emit("link", link)
+
+    @safe
+    def register_tg(self, open_settings=False):
+        """Make LiteGram the handler for tg:// links (what websites use for 'Open in Telegram')."""
+        if os.name != "nt": raise Exception("只支持 Windows")
+        import winreg
+        exe = sys.executable
+        if not getattr(sys, "frozen", False): raise Exception("开发版不能注册，请用安装版")
+        cmd = f'"{exe}" -- "%1"'
+        def setk(path, vals, sub=None):
+            k = winreg.CreateKey(winreg.HKEY_CURRENT_USER, path)
+            for n, v in vals.items(): winreg.SetValueEx(k, n, 0, winreg.REG_SZ, v)
+            winreg.CloseKey(k)
+        for proto in ("tg",):
+            base = rf"Software\Classes\{proto}"
+            setk(base, {"": "URL:Telegram Link", "URL Protocol": ""})
+            setk(base + r"\DefaultIcon", {"": f'"{exe}",0'})
+            setk(base + r"\shell", {"": "open"})
+            setk(base + r"\shell\open\command", {"": cmd})
+        setk(r"Software\Classes\LiteGram.tg", {"": "URL:Telegram Link", "URL Protocol": ""})
+        setk(r"Software\Classes\LiteGram.tg\DefaultIcon", {"": f'"{exe}",0'})
+        setk(r"Software\Classes\LiteGram.tg\shell\open\command", {"": cmd})
+        setk(r"Software\LiteGram\Capabilities", {"ApplicationName": "LiteGram", "ApplicationDescription": "轻量去广告 Telegram 客户端"})
+        setk(r"Software\LiteGram\Capabilities\URLAssociations", {"tg": "LiteGram.tg"})
+        setk(r"Software\RegisteredApplications", {"LiteGram": r"Software\LiteGram\Capabilities"})
+        # an old choice made for Telegram Desktop overrides the class key; drop it so ours wins
+        cleared = False
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\tg\UserChoice"); cleared = True
+        except FileNotFoundError:
+            cleared = True
+        except Exception as e:
+            log(f"clear UserChoice failed: {e}")
+        try:
+            import ctypes; ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)
+        except Exception: pass
+        if open_settings or not cleared:
+            os.startfile("ms-settings:defaultapps?registeredAppUser=LiteGram")
+        self.cfg["tg_default"] = True; save_cfg(self.cfg)
+        log(f"registered tg:// -> {cmd}, userchoice cleared={cleared}")
+        return {"cleared": cleared}
+
     @safe
     def join_or_open(self, username):
         async def go():

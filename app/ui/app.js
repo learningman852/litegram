@@ -181,6 +181,7 @@ async function enterMain() {
   $('#dlg-list').innerHTML = Array(9).fill('<div class="dlg"><div class="avatar skeleton"></div><div class="d-body"><div class="skeleton" style="height:12px;width:60%;border-radius:6px"></div><div class="skeleton" style="height:10px;width:85%;border-radius:6px;margin-top:8px"></div></div></div>').join('');
   await loadDialogs();
   if (S.cfg.screen_privacy) API.set_screen_privacy(true);
+  setTimeout(async () => { const r = await API.pending_link(); if (r && r.ok && r.data) handleLink(r.data); }, 1500);
   if (S.cfg.auto_update !== false) { setTimeout(autoUpdate, 6000); setInterval(autoUpdate, 6 * 3600 * 1000); }
 }
 function renderMe() {
@@ -1237,6 +1238,7 @@ function drawSet() {
     h = `<h2>存储与账号</h2><p class="desc">登录信息、配置和防撤回数据库都在本机。</p>
     <div class="card" style="padding:14px"><label>下载加速（大文件同时下载几块）<select id="s-boost">${[[1, '关闭'], [4, '4 路'], [8, '8 路（推荐）'], [16, '16 路（网络好时更快）']].map(([k, n]) => `<option value="${k}" ${Number(S.cfg.dl_boost || 1) === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label><p class="muted small" style="margin-top:6px">8MB 以上的文件生效，借鉴 64Gram 的加速下载</p></div>
     <div class="card" style="padding:14px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" id="s-open-dir">打开数据文件夹</button><button class="btn small" id="s-clear">清理图片/头像缓存</button><button class="btn small" id="s-readall">全部聊天标为已读</button><button class="btn small" id="s-copylog">复制诊断日志</button></div>
+    <div class="card" style="padding:14px;display:flex;align-items:center;gap:12px"><div style="flex:1"><b style="font-size:14px">设为默认 Telegram 客户端</b><p class="muted small" style="margin-top:3px">网页上的「在 Telegram 中打开」、tg:// 链接都用 LiteGram 打开${S.cfg.tg_default ? '（已设置）' : ''}</p></div><button class="btn small primary" id="s-tgdef">${S.cfg.tg_default ? '重新设置' : '设为默认'}</button></div>
     <div class="card" style="padding:14px"><b>${esc(S.me?.name || '')}</b><p class="muted small">${S.me?.username ? '@' + esc(S.me.username) + ' · ' : ''}ID ${S.me?.id || ''}</p><button class="btn small danger" id="s-logout" style="margin-top:10px">退出登录</button></div>
     <div class="card"><div class="opt"><div class="ot"><b>LiteGram v${esc(S.ver || '')}</b><small id="upd-status">基于 Telethon · 界面 WebView2</small></div><button class="btn small primary" id="s-check-upd">检查更新</button></div>
     <div class="opt"><div class="ot"><b>自动检查更新</b><small>启动时和每 6 小时检查一次</small></div><input type="checkbox" class="switch" id="s-auto-upd" ${S.cfg.auto_update !== false ? 'checked' : ''}></div>
@@ -1247,6 +1249,7 @@ function drawSet() {
   b.innerHTML = `<button class="icon-btn close-x" id="set-close">${ICON.x}</button>` + h + (dirty ? `<div class="set-foot"><button class="btn ghost" id="set-cancel">取消</button><button class="btn primary" id="set-save">保存</button></div>` : '');
   bindSet(b);
   const quick = (id, key) => { const el = $('#' + id); if (el) el.onchange = async () => { S.cfg[key] = el.checked; draft[key] = el.checked; await tryCall('save_config', { [key]: el.checked }); }; };
+  const td = $('#s-tgdef'); if (td) td.onclick = async () => { const r = await tryCall('register_tg', false); if (r) { S.cfg.tg_default = true; toast('已设为默认', r.cleared ? '网页里的 Telegram 链接会用 LiteGram 打开' : '在弹出的系统设置里把 tg 协议选成 LiteGram'); } };
   const bs = $('#s-boost'); if (bs) bs.onchange = async () => { S.cfg.dl_boost = Number(bs.value); await tryCall('save_config', { dl_boost: S.cfg.dl_boost }); toast('已保存', '下载加速 ' + (S.cfg.dl_boost > 1 ? S.cfg.dl_boost + ' 路' : '关闭')); };
   const sh = $('#s-shot'); if (sh) sh.onchange = async () => { S.cfg.screen_privacy = sh.checked; await tryCall('save_config', { screen_privacy: sh.checked }); await tryCall('set_screen_privacy', sh.checked); toast(sh.checked ? '已开启防截屏' : '已关闭防截屏'); };
   quick('s-auto-upd', 'auto_update'); quick('s-tray', 'close_to_tray'); quick('s-auto-ins', 'auto_install'); quick('s-feed-muted', 'feed_include_muted');
@@ -1363,6 +1366,7 @@ window.onCore = ev => {
   const d = ev.data;
   switch (ev.type) {
     case 'qr_update': $('#qr-img').innerHTML = d.svg; break;
+    case 'link': if (S.me) handleLink(d); break;
     case 'qr_done': S.me = d.me; enterMain(); break;
     case 'qr_password': needPassword(); break;
     case 'qr_error': authErr('扫码登录出错：' + d.error); break;
@@ -1414,7 +1418,7 @@ window.onCore = ev => {
 // ---------- bindings ----------
 function bindStatic() {
   document.addEventListener('click', e => {
-    const a = e.target.closest('[data-url]'); if (a) { e.preventDefault(); API.open_url(a.dataset.url); return; }
+    const a = e.target.closest('[data-url]'); if (a) { e.preventDefault(); const u = a.dataset.url; if (/^(tg:|https?:\/\/(t|telegram)\.me\/(?!(addstickers|addemoji|proxy|socks|share)\b))/i.test(u)) handleLink(u); else API.open_url(u); return; }
     const u = e.target.closest('[data-user]'); if (u) { e.preventDefault(); openUsername(u.dataset.user); return; }
     const tg = e.target.closest('[data-tag]'); if (tg && S.cur) { e.preventDefault(); $('#find-bar').classList.remove('hidden'); $('#find-input').value = '#' + tg.dataset.tag; findInChat('#' + tg.dataset.tag); return; }
     if (!e.target.closest('#ctx')) $('#ctx').classList.add('hidden');
@@ -1541,6 +1545,24 @@ async function findInChat(q) {
   S.msgs = ms; S.noMore = true; renderMsgs(true);
   toast(ms.length ? `找到 ${ms.length} 条` : '没找到', q);
 }
+// ---------- tg:// / t.me links ----------
+async function handleLink(link) {
+  const r = await tryCall('open_link', link); if (!r) return;
+  if (r.web) return API.open_url(r.web);
+  if (r.share) { if (S.cur) { $('#input').value = r.share; autoGrow(); $('#input').focus(); } return; }
+  if (r.invite) {
+    modalSmall(`<h2 style="font-size:17px">加入${r.channel ? '频道' : '群组'}</h2><p style="margin-top:8px"><b>${esc(r.title)}</b></p><p class="muted small">${r.members ? r.members + ' 位成员' : ''}${r.about ? ' · ' + esc(r.about.slice(0, 80)) : ''}</p>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button class="btn ghost" onclick="closeModal()">取消</button><button class="btn primary" id="jn-ok">加入</button></div>`);
+    $('#jn-ok').onclick = async () => { const j = await tryCall('join_invite', r.invite); closeModal(); if (j) { addTempDialog(j, r.channel ? 'channel' : 'group'); openChat(j.id); } };
+    return;
+  }
+  if (!r.id) return;
+  addTempDialog(r, r.kind || 'user');
+  await openChat(r.id);
+  if (r.post) setTimeout(() => jumpTo(r.post), 300);
+  if (r.start && r.bot) { $('#input').value = '/start ' + r.start; autoGrow(); }
+}
+function addTempDialog(r, kind) { if (!S.dialogs.some(d => d.id === r.id)) S.dialogs.push({ id: r.id, title: r.title, kind, unread: 0, mentions: 0, last: '', date: null, has_photo: true, temp: true }); }
 async function openUsername(u) {
   const r = await tryCall('join_or_open', u); if (!r) return;
   if (!S.dialogs.some(d => d.id === r.id)) S.dialogs.push({ id: r.id, title: r.title, kind: 'user', unread: 0, mentions: 0, last: '', date: null, has_photo: true, temp: true });
