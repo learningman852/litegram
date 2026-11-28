@@ -35,6 +35,7 @@ DEFAULT_CFG = {
             {"pattern": "代开|代充|刷单|博彩|USDT.{0,6}(兑换|收款)", "regex": True, "action": "hide"},
         ],
         "blocked_senders": [],  # [{id, name}]
+        "whitelist": {"chats": [], "senders": [], "words": []},  # never filtered
         "hide_blocked": True,
     },
     "ghost": {"no_read": False, "no_typing": False, "offline": False},
@@ -394,15 +395,22 @@ class Core:
         if m.forward:
             f = m.forward
             fwd = _name(f.chat) or _name(f.sender) or f.from_name or "隐藏用户"
-        buttons = []
-        if m.buttons:
-            for row in m.buttons:
-                buttons.append([{"text": b.text, "url": getattr(b, "url", None)} for b in row])
+        buttons = []; kb = None; kb_hide = False
+        rm = m.reply_markup
+        if isinstance(rm, types.ReplyInlineMarkup):
+            for row in rm.rows:
+                buttons.append([{"text": b.text, "url": getattr(b, "url", None), "k": type(b).__name__.replace("KeyboardButton", "").lower() or "text",
+                                 "q": getattr(b, "query", None)} for b in row.buttons])
+        elif isinstance(rm, types.ReplyKeyboardMarkup):
+            kb = {"rows": [[b.text for b in row.buttons] for row in rm.rows], "resize": bool(rm.resize),
+                  "once": bool(rm.single_use), "placeholder": getattr(rm, "placeholder", None) or ""}
+        elif isinstance(rm, types.ReplyKeyboardHide):
+            kb_hide = True
         return {
             "id": m.id, "out": bool(m.out), "text": m.raw_text or "", "date": _dt(m.date), "edit_date": _dt(m.edit_date),
             "sender_id": m.sender_id, "sender": _name(sender) if sender else "", "post": bool(m.post),
             "reply_to": m.reply_to_msg_id, "fwd": fwd, "media": self._media(m), "views": m.views,
-            "via_bot": bool(m.via_bot_id), "buttons": buttons, "grouped": m.grouped_id,
+            "via_bot": bool(m.via_bot_id), "buttons": buttons, "kb": kb, "kb_hide": kb_hide, "grouped": m.grouped_id,
             "comments": (m.replies.replies if m.replies is not None and getattr(m.replies, "comments", False) else None),
             "entities": [{"t": type(e).__name__, "o": e.offset, "l": e.length, "u": getattr(e, "url", None)} for e in (m.entities or [])],
         }
@@ -1283,6 +1291,46 @@ class Core:
         self.cfg["tg_default"] = True; save_cfg(self.cfg)
         log(f"registered tg:// -> {cmd}, userchoice cleared={cleared}")
         return {"cleared": cleared}
+
+    # ---------- bots: inline buttons, command menu ----------
+    @safe
+    def click_button(self, chat_id, msg_id, row, col):
+        async def go():
+            e = await self._entity(chat_id)
+            m = await self.client.get_messages(e, ids=msg_id)
+            if not m: raise Exception("消息不见了")
+            b = m.buttons[row][col]
+            raw = b.button
+            if isinstance(raw, types.KeyboardButtonUrl): return {"url": raw.url}
+            if isinstance(raw, (types.KeyboardButtonSwitchInline,)): return {"inline": raw.query or "", "same": bool(raw.same_peer)}
+            if isinstance(raw, types.KeyboardButtonUrlAuth): return {"url": raw.url}
+            if isinstance(raw, (types.KeyboardButtonWebView, types.KeyboardButtonSimpleWebView)): return {"url": raw.url, "webapp": True}
+            if isinstance(raw, (types.KeyboardButtonRequestPhone, types.KeyboardButtonRequestGeoLocation)): raise Exception("这个按钮要分享手机号或位置，LiteGram 暂不支持")
+            r = await b.click()
+            out = {}
+            if r is not None:
+                out["message"] = getattr(r, "message", None) or ""
+                out["alert"] = bool(getattr(r, "alert", False))
+                if getattr(r, "url", None): out["url"] = r.url
+            await asyncio.sleep(0.6)
+            m2 = await self.client.get_messages(e, ids=msg_id)
+            if m2: out["msg"] = self._msg(m2)
+            return out
+        return self.run(go(), 30)
+
+    @safe
+    def bot_info(self, chat_id):
+        async def go():
+            e = await self._entity(chat_id)
+            full = await self.client(functions.users.GetFullUserRequest(e))
+            bi = full.full_user.bot_info
+            if not bi: return {"commands": [], "menu": None}
+            mb = bi.menu_button
+            menu = None
+            if isinstance(mb, types.BotMenuButton): menu = {"text": mb.text, "url": mb.url}
+            return {"commands": [{"c": c.command, "d": c.description} for c in (bi.commands or [])],
+                    "menu": menu, "about": bi.description or ""}
+        return self.run(go(), 30)
 
     @safe
     def join_or_open(self, username):

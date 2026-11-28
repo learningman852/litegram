@@ -397,8 +397,26 @@ function compiledRules() {
   }
   return _rx;
 }
+// whitelist: chats, people and words that are never filtered (keywords, AI, learned marks, comment rules)
+const WL = () => { const w = S.cfg.filters.whitelist || (S.cfg.filters.whitelist = { chats: [], senders: [], words: [] }); w.chats ||= []; w.senders ||= []; w.words ||= []; return w; };
+function isWhite(m) {
+  const w = S.cfg.filters.whitelist; if (!w) return false;
+  const cid = m.chat || (S.cur && S.cur.id);
+  if (w.chats && w.chats.some(c => c.id === cid || (CM.chat && c.id === CM.chat && cid === (CM.list[0] || {}).chat))) return true;
+  if (w.senders && m.sender_id && w.senders.some(x => x.id === m.sender_id)) return true;
+  if (w.words && w.words.length) { const t = (m.text || '').toLowerCase(); if (w.words.some(x => x && t.includes(x.toLowerCase()))) return true; }
+  return false;
+}
+async function toggleWhite(kind, id, name) {
+  const w = WL(), list = w[kind], i = list.findIndex(x => x.id === id);
+  if (i >= 0) list.splice(i, 1); else list.push(kind === 'chats' ? { id, title: name } : { id, name });
+  await tryCall('save_config', { filters: S.cfg.filters });
+  toast(i >= 0 ? '已移出白名单' : '已加入白名单', i >= 0 ? '' : (kind === 'chats' ? `「${name}」里的消息不再过滤` : `${name} 的消息不再被屏蔽`));
+  renderMsgs(); if (document.body.classList.contains('cmt-open')) renderComments(false);
+}
 function filterOf(m, kind) {
   const f = S.cfg.filters; if (!f.enabled || m.out || m.service) return null;
+  if (isWhite(m)) return null;
   if (f.hide_blocked && m.sender_id && f.blocked_senders.some(b => b.id === m.sender_id)) return { action: 'hide', why: '已屏蔽的人' };
   if ((kind || (S.cur && S.cur.kind)) === 'user') return null;
   const hay = (m.text || '') + ' ' + (m.media && m.media.title ? m.media.title + ' ' + (m.media.desc || '') : '') + ' ' + (m.buttons || []).flat().map(b => b.text).join(' ');
@@ -459,7 +477,7 @@ function msgHTML(m, prev, next) {
   if (m.views && !onlyMedia) metaBits.push(`<span>${m.views >= 10000 ? (m.views / 10000).toFixed(1) + '万' : m.views} 次</span>`);
   metaBits.push(`<span title="消息 ID ${m.id} · ${new Date(m.date).toLocaleString()}">${msgTime(m.date)}</span>`);
   if (!onlyMedia || m.deleted) inner += `<span class="meta">${metaBits.join('')}</span>`;
-  if (m.buttons && m.buttons.length) inner += `<div class="kb">${m.buttons.map(r => `<div class="kb-row">${r.map(b => `<button ${b.url ? `data-url="${esc(b.url)}"` : 'disabled'}>${esc(b.text)}</button>`).join('')}</div>`).join('')}</div>`;
+  if (m.buttons && m.buttons.length) inner += `<div class="kb">${m.buttons.map((r, ri) => `<div class="kb-row">${r.map((b, ci) => `<button ${b.url && b.k === 'url' ? `data-url="${esc(b.url)}"` : `data-btn="${m.id}:${ri}:${ci}"`}>${esc(b.text)}${b.k === 'url' || b.k === 'webview' || b.k === 'simplewebview' ? '<i class="kb-arrow">↗</i>' : ''}</button>`).join('')}</div>`).join('')}</div>`;
   if (m.comments != null) inner += `<div class="cmt-btn" data-cmt="${m.id}">${ICON.chats}<span>${m.comments ? m.comments + ' 条评论' : '发表评论'}</span><i>›</i></div>`;
   const av = isGroup && !m.out ? avatarHTML(m.sender_id, m.sender, 'sm') : '';
   const cls = ['bubble', onlyMedia ? 'media-only' : '', md && md.kind === 'sticker' ? 'sticker' : '', m.deleted ? 'deleted' : ''].join(' ');
@@ -507,6 +525,7 @@ function renderMsgs(toBottom, keepAnchor) {
   else if (keepAnchor) box.scrollTop = box.scrollHeight - oldH + oldTop;
   else box.scrollTop = oldTop;
   if (S.cur && autoTrOn(S.cur.id)) queueAutoTr();
+  try { renderBotUI(); } catch (e) { console.error(e); }
   // AI only judges group chats and comment sections: a channel's own posts are what you subscribed to
   if (S.cur && S.cur.kind === 'group') aiQueue(S.cur.id, S.cur.title, S.msgs);
   else if (S.cur && S.cur.kind === 'channel') aiLoadMarks(S.cur.id, S.msgs);
@@ -949,6 +968,7 @@ async function openComments(postId) {
       { icon: 'filter', label: sel ? `把「${sel.slice(0, 10)}」加入屏蔽词` : '添加屏蔽词…', fn: () => ruleDialog(m, sel, cctx) },
     ];
     if (m.sender_id) items.push({ icon: 'ban', label: `屏蔽 ${m.sender || '此人'} 的消息`, fn: async () => { if (!S.cfg.filters.blocked_senders.some(b => b.id === m.sender_id)) S.cfg.filters.blocked_senders.push({ id: m.sender_id, name: m.sender }); await tryCall('save_config', { filters: S.cfg.filters }); renderComments(false); toast('已屏蔽', `${m.sender || '此人'} 的评论和消息不再显示`); } });
+    if (m.sender_id) items.push({ icon: 'shieldOk', label: WL().senders.some(x => x.id === m.sender_id) ? '移出白名单' : `信任 ${m.sender || '此人'}（白名单）`, fn: () => toggleWhite('senders', m.sender_id, m.sender) });
     if (m.text) items.push({ icon: 'globe', label: '翻译', fn: async () => { const t = await tryCall('translate', m.text); if (t) { m.translated = t; toast('译文', t.slice(0, 140)); } } });
     showCtx(e.clientX, e.clientY, items);
   };
@@ -999,6 +1019,7 @@ function renderComments(toBottom) {
   const cf = S.cfg.cmt_filter || {};
   let dropped = 0;
   const kept = vis.filter(m => {
+    if (isWhite(m)) return true;
     const hasMedia = (m.album || [m]).some(x => x.media && ['photo', 'video', 'gif', 'round'].includes(x.media.kind));
     if (cf.no_media_only && hasMedia && !(m.text || '').trim()) { dropped++; return false; }
     if (cf.no_channel && m.sender_id && m.sender_id < 0) { dropped++; return false; }
@@ -1118,6 +1139,7 @@ function msgCtx(e, m) {
   items.push({ icon: 'archive', label: '转发到收藏夹', fn: async () => { if (await tryCall('forward', S.cur.id, [m.id], S.me.id, false)) toast('已存到收藏夹'); } });
   if (S.cur.kind === 'group' && !m.out) items.push({ icon: 'reply', label: '+1 复读', fn: async () => { if (await tryCall('repeat', S.cur.id, m.id)) toast('已复读'); } });
   if (S.cur.kind === 'group' && m.sender_id) items.push({ icon: 'search', label: `搜索 ${m.sender || 'TA'} 的消息`, fn: () => searchFrom(m.sender_id, m.sender) });
+  if (S.cur.kind === 'group' && m.sender_id && !m.out) items.push({ icon: 'shieldOk', label: WL().senders.some(x => x.id === m.sender_id) ? `把 ${m.sender || 'TA'} 移出白名单` : `信任 ${m.sender || 'TA'}（加入白名单）`, fn: () => toggleWhite('senders', m.sender_id, m.sender) });
   if (m.edited_count) items.push({ icon: 'history', label: '编辑历史', fn: () => showHistory(m) });
   if (m.media && ['file', 'audio', 'voice', 'video', 'photo', 'gif', 'round'].includes(m.media.kind)) items.push({ icon: 'download', label: '下载到本地', fn: () => download(m.id) });
   if (m.out && !m.media && !m.deleted) items.push({ icon: 'edit', label: '编辑', fn: () => setReply(m, true) });
@@ -1240,7 +1262,11 @@ function drawSet() {
     <div class="card" id="rules">${f.rules.map((r, i) => `<div class="rule"><input type="text" class="pat" data-r="${i}" value="${esc(r.pattern)}" placeholder="关键词"><label class="rx"><input type="checkbox" data-rx="${i}" ${r.regex ? 'checked' : ''}>正则</label><select data-ra="${i}"><option value="collapse" ${r.action === 'collapse' ? 'selected' : ''}>折叠</option><option value="hide" ${r.action === 'hide' ? 'selected' : ''}>隐藏</option></select>${r.chat ? `<span class="chip" style="margin:0;font-size:11.5px" title="只在这个聊天生效">${esc((r.chat_title || '某聊天').slice(0, 8))}</span>` : ''}<button class="icon-btn small" data-rd="${i}">${ICON.trash}</button></div>`).join('') || '<p class="muted small" style="padding:12px 0">还没有过滤词</p>'}</div>
     <button class="btn small" id="add-rule">${'＋'} 添加过滤词</button>
     <h2 style="margin-top:24px;font-size:15px">已屏蔽的人</h2><p class="desc" style="margin-bottom:8px">在群里右键某人的消息 →「屏蔽」即可加入。</p>
-    <div>${f.blocked_senders.map((x, i) => `<span class="chip">${esc(x.name || x.id)}<button data-ub="${i}">${ICON.x}</button></span>`).join('') || '<span class="muted small">无</span>'}</div>`;
+    <div>${f.blocked_senders.map((x, i) => `<span class="chip">${esc(x.name || x.id)}<button data-ub="${i}">${ICON.x}</button></span>`).join('') || '<span class="muted small">无</span>'}</div>
+    <h2 style="margin-top:24px;font-size:15px">白名单</h2><p class="desc" style="margin-bottom:8px">白名单里的聊天、人、词永远不会被过滤（关键词、AI、学习标记、评论区规则都不管）。聊天列表右键聊天、群里右键某人的消息都能加入。</p>
+    <div class="wl-sec"><b>聊天</b><div>${(f.whitelist?.chats || []).map((x, i) => `<span class="chip">${esc(x.title || x.id)}<button data-uwc="${i}">${ICON.x}</button></span>`).join('') || '<span class="muted small">无</span>'}</div></div>
+    <div class="wl-sec"><b>人</b><div>${(f.whitelist?.senders || []).map((x, i) => `<span class="chip">${esc(x.name || x.id)}<button data-uws="${i}">${ICON.x}</button></span>`).join('') || '<span class="muted small">无</span>'}</div></div>
+    <div class="wl-sec"><b>词</b><div style="flex:1"><input id="s-wl-words" value="${esc((f.whitelist?.words || []).join(' '))}" placeholder="含有这些词的消息不过滤，空格隔开，例如：官方 公告" style="width:100%"></div></div>`;
   } else if (setTab === 'privacy') {
     h = `<h2>防骚扰与隐私</h2><p class="desc">这些是你 Telegram 账号的设置，改了手机上也生效。推荐：陌生人不能拉你进群、隐藏手机号、陌生人私信自动归档静音。</p>
     <div class="card" id="priv-box"><div class="skeleton" style="height:180px;border-radius:10px;margin:10px 0"></div></div>
@@ -1337,6 +1363,7 @@ function readSet() {
   const v = id => $('#' + id), f = draft.filters;
   if (setTab === 'filter') {
     f.enabled = v('s-f-on').checked; f.hide_blocked = v('s-f-blk').checked;
+    f.whitelist = f.whitelist || { chats: [], senders: [], words: [] }; f.whitelist.words = v('s-wl-words').value.split(/[\s,，]+/).map(x => x.trim()).filter(Boolean);
     $$('[data-r]').forEach(el => f.rules[el.dataset.r].pattern = el.value.trim());
     $$('[data-rx]').forEach(el => f.rules[el.dataset.rx].regex = el.checked);
     $$('[data-ra]').forEach(el => f.rules[el.dataset.ra].action = el.value);
@@ -1353,6 +1380,8 @@ function bindSet(b) {
     if (t.id === 'add-rule') { readSet(); draft.filters.rules.push({ pattern: '', regex: false, action: 'collapse' }); drawSet(); $$('[data-r]').pop()?.focus(); return; }
     if (t.dataset.rd != null) { readSet(); draft.filters.rules.splice(+t.dataset.rd, 1); return drawSet(); }
     if (t.dataset.ub != null) { readSet(); draft.filters.blocked_senders.splice(+t.dataset.ub, 1); return drawSet(); }
+    if (t.dataset.uwc != null) { readSet(); draft.filters.whitelist.chats.splice(+t.dataset.uwc, 1); return drawSet(); }
+    if (t.dataset.uws != null) { readSet(); draft.filters.whitelist.senders.splice(+t.dataset.uws, 1); return drawSet(); }
     if (t.dataset.acc) { draft.accent = t.dataset.acc; $$('.sw').forEach(s => s.classList.toggle('on', s === t)); return; }
     if (t.id === 's-open-dir') return tryCall('open_data_dir');
     if (t.id === 's-clear') { const n = await tryCall('clear_cache'); S.avatars.clear(); S.media.clear(); return toast('已清理', `${n} 个缓存文件`); }
@@ -1508,6 +1537,7 @@ function bindStatic() {
     showCtx(e.clientX, e.clientY, [
       { icon: 'check', label: '标为已读', fn: async () => { if (await tryCall('force_read', d.id)) { d.unread = 0; d.mentions = 0; renderDialogs(); renderFolders(); } } },
       { icon: d.muted ? 'bell' : 'bellOff', label: d.muted ? '取消静音' : '静音', fn: () => muteChat(d) },
+      ...(d.kind !== 'user' ? [{ icon: 'shieldOk', label: WL().chats.some(c => c.id === d.id) ? '移出过滤白名单' : '加入过滤白名单（不过滤这个聊天）', fn: () => toggleWhite('chats', d.id, d.title) }] : []),
       { icon: 'hash', label: `复制 ID（${d.id}）`, fn: () => navigator.clipboard.writeText(String(d.id)) },
     ]);
   };
@@ -1526,6 +1556,7 @@ function bindStatic() {
     const c = e.target.closest('[data-uncol]'); if (c) { const m = S.msgs.find(x => x.id === Number(c.dataset.uncol)); c.outerHTML = msgHTML(m, null, null); observeAvatars($('#msgs-inner')); $$('[data-media]', $('#msgs-inner')).forEach(b => mObs.observe(b)); return; }
     if (e.target.id === 'toggle-filtered') return;
     const cm = e.target.closest('[data-cmt]'); if (cm) return openComments(Number(cm.dataset.cmt));
+    const bb = e.target.closest('[data-btn]'); if (bb) return clickBotButton(bb);
     const mb = e.target.closest('.media-box'), pl = e.target.closest('[data-play]') || (mb && !mb.querySelector('video') && mb.querySelector('[data-play]'));
     if (pl) return playVideo(pl);
     const ap = e.target.closest('[data-aplay]'); if (ap) return playAudio(ap);
@@ -1541,6 +1572,12 @@ function bindStatic() {
   ta.addEventListener('input', () => { autoGrow(); if (S.cur && Date.now() - lastTyping > 5000) { lastTyping = Date.now(); API.typing(S.cur.id); } });
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(); } if (e.key === 'ArrowUp' && !ta.value) { const m = [...S.msgs].reverse().find(x => x.out && !x.media && !x.deleted); if (m) { e.preventDefault(); setReply(m, true); } } });
   $('#btn-send').onclick = doSend;
+  $('#btn-botkb').onclick = () => { BOT.kbOpen = !BOT.kbOpen; renderBotUI(); };
+  $('#bot-kb').onclick = async e => { const b = e.target.closest('[data-kbt]'); if (!b) return; const kb = currentKb(); await sendQuick(b.dataset.kbt); if (kb && kb.once) { BOT.kbOpen = false; renderBotUI(); } };
+  $('#btn-botmenu').onclick = e => { e.stopPropagation(); const box = $('#bot-cmds'); if (!box.classList.contains('hidden')) return box.classList.add('hidden'); showBotCmds(null); };
+  $('#bot-cmds').onclick = e => { const c = e.target.closest('[data-cmd]'), u = e.target.closest('[data-burl]'); $('#bot-cmds').classList.add('hidden'); if (c) { $('#input').value = ''; autoGrow(); sendQuick(c.dataset.cmd); } if (u) API.open_url(u.dataset.burl); };
+  document.addEventListener('click', e => { if (!e.target.closest('#bot-cmds, #btn-botmenu')) $('#bot-cmds').classList.add('hidden'); });
+  $('#input').addEventListener('input', () => { const v = $('#input').value; if (/^\/\w*$/.test(v) && BOT.info.get(S.cur && S.cur.id)) showBotCmds(v); else if (!/^\//.test(v)) $('#bot-cmds').classList.add('hidden'); });
   $('#input').addEventListener('paste', async e => {
     const dt = e.clipboardData; if (!dt) return;
     const hasFile = [...(dt.items || [])].some(i => i.kind === 'file');
@@ -1594,6 +1631,50 @@ async function findInChat(q) {
   S.msgs = ms; S.noMore = true; renderMsgs(true);
   toast(ms.length ? `找到 ${ms.length} 条` : '没找到', q);
 }
+// ---------- bots: inline buttons, reply keyboard, command menu ----------
+async function clickBotButton(el) {
+  const [mid, r, c] = el.dataset.btn.split(':').map(Number);
+  if (el.classList.contains('busy')) return; el.classList.add('busy');
+  const res = await API.click_button(S.cur.id, mid, r, c); el.classList.remove('busy');
+  if (!res || !res.ok) return toast('按钮没反应', res ? res.error.replace(/^\w+: /, '') : '', 'err');
+  const d = res.data;
+  if (d.msg) { const i = S.msgs.findIndex(x => x.id === mid); if (i >= 0) { S.msgs[i] = { ...S.msgs[i], ...d.msg }; renderMsgs(); } }
+  if (d.inline !== undefined) { const bot = S.cur.username ? '@' + S.cur.username + ' ' : ''; $('#input').value = bot + d.inline; autoGrow(); $('#input').focus(); }
+  if (d.url) { if (/^(tg:|https?:\/\/(t|telegram)\.me\/)/i.test(d.url)) handleLink(d.url); else API.open_url(d.url); }
+  if (d.message) { if (d.alert) modalSmall(`<p style="white-space:pre-wrap;font-size:14px;line-height:1.6">${esc(d.message)}</p><div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn primary" onclick="closeModal()">好</button></div>`); else toast(d.message.slice(0, 80)); }
+}
+const BOT = { info: new Map(), kbOpen: true };
+function currentKb() {
+  for (let i = S.msgs.length - 1; i >= 0; i--) { const m = S.msgs[i]; if (m.out) continue; if (m.kb_hide) return null; if (m.kb) return m.kb; }
+  return null;
+}
+function renderBotUI() {
+  const d = S.cur, isBot = d && (d.kind === 'bot' || d.bot);
+  const kb = d && d.kind !== 'channel' ? currentKb() : null;
+  const kbBox = $('#bot-kb'), kbBtn = $('#btn-botkb');
+  if (kb) {
+    kbBtn.classList.remove('hidden');
+    kbBox.innerHTML = kb.rows.map(r => `<div class="bkb-row">${r.map(t => `<button data-kbt="${esc(t)}">${esc(t)}</button>`).join('')}</div>`).join('');
+    kbBox.classList.toggle('hidden', !BOT.kbOpen);
+    if (kb.placeholder) $('#input').placeholder = kb.placeholder;
+  } else { kbBtn.classList.add('hidden'); kbBox.classList.add('hidden'); }
+  if (!kb || !kb.placeholder) $('#input').placeholder = '写消息…  Enter 发送，Shift+Enter 换行';
+  const info = isBot ? BOT.info.get(d.id) : null;
+  $('#btn-botmenu').classList.toggle('hidden', !(info && (info.commands.length || info.menu)));
+  if (isBot && !BOT.info.has(d.id)) { BOT.info.set(d.id, null); API.bot_info(d.id).then(r => { if (r && r.ok) { BOT.info.set(d.id, r.data); if (S.cur && S.cur.id === d.id) renderBotUI(); } else BOT.info.delete(d.id); }); }
+}
+function showBotCmds(filter) {
+  const info = BOT.info.get(S.cur && S.cur.id); const box = $('#bot-cmds');
+  if (!info) return box.classList.add('hidden');
+  const q = (filter || '').replace(/^\//, '').toLowerCase();
+  const list = info.commands.filter(c => !q || c.c.toLowerCase().startsWith(q) || (c.d || '').toLowerCase().includes(q));
+  if (!list.length && !(info.menu && filter == null)) return box.classList.add('hidden');
+  box.innerHTML = (info.menu && filter == null ? `<div class="bc-item webapp" data-burl="${esc(info.menu.url)}"><b>${esc(info.menu.text || '打开应用')}</b><span>↗ 在浏览器打开</span></div>` : '') +
+    list.map(c => `<div class="bc-item" data-cmd="/${esc(c.c)}"><b>/${esc(c.c)}</b><span>${esc(c.d || '')}</span></div>`).join('');
+  box.classList.remove('hidden');
+}
+async function sendQuick(text) { if (!S.cur) return; const r = await tryCall('send', S.cur.id, text, null); if (r) { if (!S.msgs.some(x => x.id === r.id)) S.msgs.push(r); renderMsgs(true); } }
+
 // ---------- tg:// / t.me links ----------
 async function handleLink(link) {
   const r = await tryCall('open_link', link); if (!r) return;

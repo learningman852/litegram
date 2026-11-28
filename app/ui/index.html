@@ -110,10 +110,14 @@
         <button id="to-bottom" class="to-bottom hidden">${ICON.down}<span id="tb-count"></span></button>
         <footer class="composer">
           <div id="reply-bar" class="reply-bar hidden"><div class="rb-line"></div><div class="rb-body"><b id="rb-title"></b><span id="rb-text"></span></div><button class="icon-btn small" id="rb-close">${ICON.x}</button></div>
+          <div id="bot-cmds" class="bot-cmds hidden"></div>
+          <div id="bot-kb" class="bot-kb hidden"></div>
           <div class="comp-row">
+            <button class="bot-menu-btn hidden" id="btn-botmenu" title="机器人命令">${ICON.menu}<span>菜单</span></button>
             <button class="icon-btn" id="btn-attach" title="发送文件">${ICON.clip}</button>
             <button class="icon-btn" id="btn-tr" title="翻译后再发（右键选语言）">${ICON.globe}</button>
             <textarea id="input" rows="1" placeholder="写消息…  Enter 发送，Shift+Enter 换行"></textarea>
+            <button class="icon-btn hidden" id="btn-botkb" title="机器人键盘">${ICON.keyboard}</button>
             <button class="send-btn" id="btn-send" title="发送">${ICON.send}</button>
           </div>
           <div id="readonly" class="readonly hidden">这是频道，只能看</div>

@@ -440,3 +440,18 @@ body.cmt-open .cmt-comp textarea{background:var(--panel);box-shadow:var(--shadow
 .rail-spacer{flex:1;min-height:8px}
 .rail-menu{position:sticky;bottom:0;background:var(--panel-2)}
 body.rail-mode #btn-menu{display:none}
+
+.kb-row button{position:relative;transition:filter .12s,transform .08s} .kb-row button:hover{filter:brightness(1.08)} .kb-row button:active{transform:scale(.98)}
+.kb-row button.busy{opacity:.55;pointer-events:none}
+.kb-arrow{position:absolute;right:7px;top:4px;font-style:normal;font-size:10px;opacity:.7}
+.bot-kb{display:flex;flex-direction:column;gap:6px;padding:8px 10px 4px;max-height:220px;overflow-y:auto}
+.bkb-row{display:flex;gap:6px} .bkb-row button{flex:1;min-width:0;border:0;border-radius:10px;padding:10px 8px;background:var(--panel-2);color:var(--text);font-size:13.5px;cursor:pointer;box-shadow:0 1px 0 var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bkb-row button:hover{background:var(--hover)}
+.bot-menu-btn{display:flex;align-items:center;gap:5px;border:0;border-radius:16px;padding:6px 12px;background:var(--accent);color:#fff;font-size:13px;font-weight:600;cursor:pointer;flex:none;height:34px;align-self:center}
+.bot-menu-btn svg{width:16px;height:16px} .bot-menu-btn.hidden{display:none}
+.bot-cmds{margin:0 10px 6px;max-height:280px;overflow-y:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:6px}
+.bc-item{display:flex;gap:12px;align-items:baseline;padding:8px 10px;border-radius:9px;cursor:pointer} .bc-item:hover{background:var(--hover)}
+.bc-item b{color:var(--accent);font-size:13.5px;flex:none} .bc-item span{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.wl-sec{display:flex;gap:12px;align-items:flex-start;margin:8px 0} .wl-sec>b{font-size:13px;width:34px;flex:none;padding-top:5px;color:var(--muted)}
+#s-wl-words{border:1px solid var(--line);background:var(--panel-2);border-radius:10px;padding:8px 10px;color:var(--text);outline:none}
