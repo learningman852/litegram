@@ -39,7 +39,7 @@ DEFAULT_CFG = {
     "ghost": {"no_read": False, "no_typing": False, "offline": False},
     "antirecall": True,
     "translate_to": "zh-CN",
-    "theme": "light", "accent": "#3b82f6", "notify": True, "notify_mentions": True, "auto_update": True, "auto_install": True,
+    "theme": "light", "accent": "#3b82f6", "notify": True, "notify_mentions": True, "auto_update": True, "auto_install": True, "dl_boost": 8, "time_seconds": False, "hide_all_folder": False, "screen_privacy": False,
     "ai": {"enabled": False, "provider": "jev", "base_url": "https://api.typesafe.ai/v1/systemone", "model": "jev-latest",
            "api_key": "", "use_proxy": True, "action": "collapse", "in_feed": True, "threshold": 0.7}, "close_to_tray": True, "send_translate_to": "en", "auto_tr_chats": [],
 }
@@ -908,12 +908,75 @@ class Core:
 
             def prog(cur, tot):
                 self.emit("progress", {"chat": chat_id, "id": msg_id, "p": cur / tot if tot else 0})
+            n = int(self.cfg.get("dl_boost") or 1)
+            if n > 1 and m and m.document and m.document.size > 8 * 1024 * 1024:
+                return await self._fast_download(m, dl, n, prog)
             return await self.client.download_media(m, file=dl + os.sep, progress_callback=prog)
         p = self.run(go(), 3600)
         if p:
             self._record_download(p, chat_id, msg_id)
             if os.name == "nt": os.startfile(os.path.dirname(p))
         return p
+
+    async def _fast_download(self, m, folder, parts, prog):
+        """Download boost (64Gram-style): fetch several 1 MB chunks in parallel instead of one at a time."""
+        doc = m.document
+        name = m.file.name or f"{m.id}{m.file.ext or ''}"
+        path = os.path.join(folder, name)
+        base, ext = os.path.splitext(path); k = 1
+        while os.path.exists(path): path = f"{base} ({k}){ext}"; k += 1
+        size = doc.size; CH = 1024 * 1024
+        chunks = list(range(0, size, CH)); done = 0; t0 = time.time()
+        q = asyncio.Queue()
+        for c in chunks: q.put_nowait(c)
+        with open(path + ".part", "wb") as f:
+            f.truncate(size)
+            async def worker():
+                nonlocal done
+                while not q.empty():
+                    off = q.get_nowait()
+                    for attempt in range(4):
+                        try:
+                            buf = b""
+                            async for piece in self.client.iter_download(doc, offset=off, request_size=512 * 1024, limit=2, file_size=size):
+                                buf += bytes(piece)
+                            buf = buf[:min(CH, size - off)]
+                            f.seek(off); f.write(buf); done += len(buf); prog(done, size)
+                            break
+                        except Exception as e:
+                            if attempt == 3: raise
+                            await asyncio.sleep(1 + attempt)
+            await asyncio.gather(*(worker() for _ in range(min(parts, len(chunks)))))
+        os.replace(path + ".part", path)
+        log(f"fast download {name}: {size/1048576:.1f} MB in {time.time()-t0:.1f}s x{parts}")
+        return path
+
+    @safe
+    def set_screen_privacy(self, on):
+        """Hide the window from screenshots / screen sharing (WDA_EXCLUDEFROMCAPTURE)."""
+        if os.name != "nt": return False
+        import ctypes
+        try: hwnd = int(self.window.native.Handle.ToInt64())
+        except Exception: hwnd = ctypes.windll.user32.FindWindowW(None, self.window.title if self.window else APP)
+        return bool(ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, 0x11 if on else 0))
+
+    @safe
+    def search_from(self, chat_id, user_id, offset_id=0, limit=60):
+        async def go():
+            e = await self._entity(chat_id)
+            u = self.entities.get(user_id) or await self.client.get_input_entity(user_id)
+            ms = await self.client.get_messages(e, limit=limit, offset_id=offset_id, from_user=u)
+            return sorted([self._msg(m) for m in ms], key=lambda x: x["id"])
+        return self.run(go(), 60)
+
+    @safe
+    def repeat(self, chat_id, msg_id):
+        """+1: resend the same content (text/media) to the same chat, without the forward header."""
+        async def go():
+            e = await self._entity(chat_id)
+            await self.client.forward_messages(e, [msg_id], e, drop_author=True)
+            return True
+        return self.run(go())
 
     def _dl_list_path(self):
         return os.path.join(DATA, "downloads.json")

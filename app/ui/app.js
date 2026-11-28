@@ -12,6 +12,7 @@ const fmtSize = b => !b ? '' : b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).to
 const fmtDur = s => { s = Math.floor(s || 0); if (!s) return ''; const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
 const pad = n => String(n).padStart(2, '0');
 const hm = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const msgTime = iso => { const d = new Date(iso); return S.cfg && S.cfg.time_seconds ? `${hm(d)}:${pad(d.getSeconds())}` : hm(d); };
 function dlgTime(iso) {
   if (!iso) return ''; const d = new Date(iso), now = new Date();
   if (d.toDateString() === now.toDateString()) return hm(d);
@@ -179,6 +180,7 @@ async function enterMain() {
   renderMe(); renderFolders();
   $('#dlg-list').innerHTML = Array(9).fill('<div class="dlg"><div class="avatar skeleton"></div><div class="d-body"><div class="skeleton" style="height:12px;width:60%;border-radius:6px"></div><div class="skeleton" style="height:10px;width:85%;border-radius:6px;margin-top:8px"></div></div></div>').join('');
   await loadDialogs();
+  if (S.cfg.screen_privacy) API.set_screen_privacy(true);
   if (S.cfg.auto_update !== false) { setTimeout(autoUpdate, 6000); setInterval(autoUpdate, 6 * 3600 * 1000); }
 }
 function renderMe() {
@@ -233,6 +235,7 @@ async function loadFolders(silent) {
     }
     if (!FOLDERS.some(x => x[0] === 'all')) FOLDERS.unshift(['all', '全部']);
     FOLDERS.push(['archived', '归档']);
+    if (S.cfg.hide_all_folder) FOLDERS = FOLDERS.filter(f => f[0] !== 'all');
   } else FOLDERS = BUILTIN;
   if (!FOLDERS.some(x => x[0] === S.folder)) S.folder = 'all';
   fillFolderChats();
@@ -408,7 +411,7 @@ function filterOf(m, kind) {
 // ---------- messages ----------
 function msgHTML(m, prev, next) {
   const chat = S.cur, isGroup = chat.kind === 'group';
-  if (m.service) return `<div class="svc">${esc(m.text)}</div>`;
+  if (m.service) return `<div class="svc">${esc(m.text)}${m.date ? ` · ${msgTime(m.date)}` : ''}</div>`;
   const same = (a, b) => a && b && !a.service && !b.service && a.sender_id === b.sender_id && a.out === b.out && Math.abs(new Date(a.date) - new Date(b.date)) < 300000 && new Date(a.date).toDateString() === new Date(b.date).toDateString();
   const first = !same(prev, m), last = !same(m, next);
   const showName = isGroup && !m.out && first;
@@ -445,7 +448,7 @@ function msgHTML(m, prev, next) {
   if (m.deleted) metaBits.push('<span class="del-tag">已撤回</span>');
   if (m.edited_count) metaBits.push(`<span class="ed" data-hist="${m.id}">已编辑×${m.edited_count}</span>`); else if (m.edit_date) metaBits.push('<span>已编辑</span>');
   if (m.views && !onlyMedia) metaBits.push(`<span>${m.views >= 10000 ? (m.views / 10000).toFixed(1) + '万' : m.views} 次</span>`);
-  metaBits.push(`<span>${hm(new Date(m.date))}</span>`);
+  metaBits.push(`<span title="消息 ID ${m.id} · ${new Date(m.date).toLocaleString()}">${msgTime(m.date)}</span>`);
   if (!onlyMedia || m.deleted) inner += `<span class="meta">${metaBits.join('')}</span>`;
   if (m.buttons && m.buttons.length) inner += `<div class="kb">${m.buttons.map(r => `<div class="kb-row">${r.map(b => `<button ${b.url ? `data-url="${esc(b.url)}"` : 'disabled'}>${esc(b.text)}</button>`).join('')}</div>`).join('')}</div>`;
   if (m.comments != null) inner += `<div class="cmt-btn" data-cmt="${m.id}">${ICON.chats}<span>${m.comments ? m.comments + ' 条评论' : '发表评论'}</span><i>›</i></div>`;
@@ -1007,6 +1010,9 @@ function msgCtx(e, m) {
   items.push({ icon: 'copy', label: sel ? '复制选中' : '复制文字', fn: () => navigator.clipboard.writeText(sel || m.text || '') });
   if (m.text) items.push({ icon: 'globe', label: m.translated ? '收起译文' : '翻译', fn: () => translateMsg(m) });
   items.push({ icon: 'fwd', label: '转发', fn: () => forwardPicker(m) });
+  items.push({ icon: 'archive', label: '转发到收藏夹', fn: async () => { if (await tryCall('forward', S.cur.id, [m.id], S.me.id, false)) toast('已存到收藏夹'); } });
+  if (S.cur.kind === 'group' && !m.out) items.push({ icon: 'reply', label: '+1 复读', fn: async () => { if (await tryCall('repeat', S.cur.id, m.id)) toast('已复读'); } });
+  if (S.cur.kind === 'group' && m.sender_id) items.push({ icon: 'search', label: `搜索 ${m.sender || 'TA'} 的消息`, fn: () => searchFrom(m.sender_id, m.sender) });
   if (m.edited_count) items.push({ icon: 'history', label: '编辑历史', fn: () => showHistory(m) });
   if (m.media && ['file', 'audio', 'voice', 'video', 'photo', 'gif', 'round'].includes(m.media.kind)) items.push({ icon: 'download', label: '下载到本地', fn: () => download(m.id) });
   if (m.out && !m.media && !m.deleted) items.push({ icon: 'edit', label: '编辑', fn: () => setReply(m, true) });
@@ -1133,7 +1139,7 @@ function drawSet() {
   } else if (setTab === 'privacy') {
     h = `<h2>防骚扰与隐私</h2><p class="desc">这些是你 Telegram 账号的设置，改了手机上也生效。推荐：陌生人不能拉你进群、隐藏手机号、陌生人私信自动归档静音。</p>
     <div class="card" id="priv-box"><div class="skeleton" style="height:180px;border-radius:10px;margin:10px 0"></div></div>
-    <div class="card">${opt('s-feed-muted', '频道动态里包含已静音的频道', '默认不显示静音频道的更新', S.cfg.feed_include_muted)}</div>
+    <div class="card">${opt('s-feed-muted', '频道动态里包含已静音的频道', '默认不显示静音频道的更新', S.cfg.feed_include_muted)}${opt('s-shot', '防截屏', '截图、录屏、共享屏幕时这个窗口显示为黑块（Win10 2004 以上）', S.cfg.screen_privacy)}</div>
     <p class="muted small">本客户端只在你点开时加载图片缩略图，文件从不自动下载，不怕木马自动下载。</p>`;
   } else if (setTab === 'ai') {
     const a = { enabled: false, provider: 'jev', base_url: 'https://api.typesafe.ai/v1/systemone', model: 'jev-latest', api_key: '', use_proxy: true, action: 'collapse', in_feed: true, threshold: 0.7, ...(draft.ai || {}) };
@@ -1158,7 +1164,7 @@ function drawSet() {
   } else if (setTab === 'look') {
     const ACC = ['#3b82f6', '#8b5cf6', '#10b981', '#f43f5e', '#f59e0b', '#0ea5e9', '#64748b'];
     h = `<h2>外观</h2><p class="desc">深浅色和主题色。</p>
-    <div class="card">${opt('s-dark', '深色模式', '左下角的月亮按钮也能切', draft.theme === 'dark')}${opt('s-notify', '新消息桌面通知', '窗口不在前台时弹 Windows 通知；静音设置和手机同步', draft.notify)}${opt('s-notify-at', '静音的聊天里 @我 / 回复我 仍然提醒', '和官方客户端一样；关掉后静音聊天完全不弹', draft.notify_mentions !== false)}</div>
+    <div class="card">${opt('s-dark', '深色模式', '左下角的月亮按钮也能切', draft.theme === 'dark')}${opt('s-notify', '新消息桌面通知', '窗口不在前台时弹 Windows 通知；静音设置和手机同步', draft.notify)}${opt('s-notify-at', '静音的聊天里 @我 / 回复我 仍然提醒', '和官方客户端一样；关掉后静音聊天完全不弹', draft.notify_mentions !== false)}${opt('s-secs', '消息时间显示到秒', '鼠标停在时间上还能看到消息 ID 和完整日期', draft.time_seconds)}${opt('s-hideall', '隐藏「全部」分组', '有自建分组时，竖栏里不显示「全部」', draft.hide_all_folder)}</div>
     <div class="card" style="padding:14px"><label>分组显示方式<select id="s-flayout">${[['auto', '自动（分组多时放左侧竖栏）'], ['rail', '左侧竖栏（像官方桌面版）'], ['top', '顶部标签（可滚轮左右滑）']].map(([k, n]) => `<option value="${k}" ${(draft.folder_layout || 'auto') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
     <h2 style="font-size:15px;margin:18px 0 10px">主题色</h2><div class="swatches">${ACC.map(c => `<div class="sw ${draft.accent === c ? 'on' : ''}" data-acc="${c}" style="background:${c}"></div>`).join('')}</div>`;
   } else if (setTab === 'net') {
@@ -1169,6 +1175,7 @@ function drawSet() {
     <div class="card" style="padding:14px"><label>翻译成<select id="s-tl">${[['zh-CN', '简体中文'], ['zh-TW', '繁体中文'], ['en', 'English'], ['ja', '日本語'], ['ru', 'Русский']].map(([k, n]) => `<option value="${k}" ${draft.translate_to === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label><p class="muted small" style="margin-top:8px">右键消息 →「翻译」，走上面的代理。</p></div>`;
   } else if (setTab === 'data') {
     h = `<h2>存储与账号</h2><p class="desc">登录信息、配置和防撤回数据库都在本机。</p>
+    <div class="card" style="padding:14px"><label>下载加速（大文件同时下载几块）<select id="s-boost">${[[1, '关闭'], [4, '4 路'], [8, '8 路（推荐）'], [16, '16 路（网络好时更快）']].map(([k, n]) => `<option value="${k}" ${Number(S.cfg.dl_boost || 1) === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label><p class="muted small" style="margin-top:6px">8MB 以上的文件生效，借鉴 64Gram 的加速下载</p></div>
     <div class="card" style="padding:14px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" id="s-open-dir">打开数据文件夹</button><button class="btn small" id="s-clear">清理图片/头像缓存</button><button class="btn small" id="s-readall">全部聊天标为已读</button><button class="btn small" id="s-copylog">复制诊断日志</button></div>
     <div class="card" style="padding:14px"><b>${esc(S.me?.name || '')}</b><p class="muted small">${S.me?.username ? '@' + esc(S.me.username) + ' · ' : ''}ID ${S.me?.id || ''}</p><button class="btn small danger" id="s-logout" style="margin-top:10px">退出登录</button></div>
     <div class="card"><div class="opt"><div class="ot"><b>LiteGram v${esc(S.ver || '')}</b><small id="upd-status">基于 Telethon · 界面 WebView2</small></div><button class="btn small primary" id="s-check-upd">检查更新</button></div>
@@ -1180,6 +1187,8 @@ function drawSet() {
   b.innerHTML = `<button class="icon-btn close-x" id="set-close">${ICON.x}</button>` + h + (dirty ? `<div class="set-foot"><button class="btn ghost" id="set-cancel">取消</button><button class="btn primary" id="set-save">保存</button></div>` : '');
   bindSet(b);
   const quick = (id, key) => { const el = $('#' + id); if (el) el.onchange = async () => { S.cfg[key] = el.checked; draft[key] = el.checked; await tryCall('save_config', { [key]: el.checked }); }; };
+  const bs = $('#s-boost'); if (bs) bs.onchange = async () => { S.cfg.dl_boost = Number(bs.value); await tryCall('save_config', { dl_boost: S.cfg.dl_boost }); toast('已保存', '下载加速 ' + (S.cfg.dl_boost > 1 ? S.cfg.dl_boost + ' 路' : '关闭')); };
+  const sh = $('#s-shot'); if (sh) sh.onchange = async () => { S.cfg.screen_privacy = sh.checked; await tryCall('save_config', { screen_privacy: sh.checked }); await tryCall('set_screen_privacy', sh.checked); toast(sh.checked ? '已开启防截屏' : '已关闭防截屏'); };
   quick('s-auto-upd', 'auto_update'); quick('s-tray', 'close_to_tray'); quick('s-auto-ins', 'auto_install'); quick('s-feed-muted', 'feed_include_muted');
   if (setTab === 'privacy') loadPrivacy();
   if (setTab === 'ai') {
@@ -1222,7 +1231,7 @@ function readSet() {
   } else if (setTab === 'ai') draft.ai = { enabled: v('s-ai-on').checked, in_feed: v('s-ai-feed').checked, provider: v('s-ai-prov').value, action: v('s-ai-act').value, api_key: v('s-ai-key').value.trim(), model: v('s-ai-model').value.trim(), base_url: v('s-ai-url').value.trim(), use_proxy: v('s-ai-px').checked, threshold: Number(v('s-ai-thr').value) };
   else if (setTab === 'ghost') draft.ghost = { no_read: v('s-g-read').checked, no_typing: v('s-g-type').checked, offline: v('s-g-off').checked };
   else if (setTab === 'shield') draft.antirecall = v('s-ar').checked;
-  else if (setTab === 'look') { draft.theme = v('s-dark').checked ? 'dark' : 'light'; draft.notify = v('s-notify').checked; draft.notify_mentions = v('s-notify-at').checked; draft.folder_layout = v('s-flayout').value; }
+  else if (setTab === 'look') { draft.theme = v('s-dark').checked ? 'dark' : 'light'; draft.notify = v('s-notify').checked; draft.notify_mentions = v('s-notify-at').checked; draft.time_seconds = v('s-secs').checked; draft.hide_all_folder = v('s-hideall').checked; draft.folder_layout = v('s-flayout').value; }
   else if (setTab === 'net') { draft.proxy = { enabled: v('s-px-on').checked, type: v('s-px-type').value, host: v('s-px-host').value.trim(), port: Number(v('s-px-port').value) || 0, user: v('s-px-user').value, password: v('s-px-pass').value }; draft.translate_to = v('s-tl').value; }
 }
 function bindSet(b) {
@@ -1441,10 +1450,16 @@ function bindStatic() {
   $('#btn-info').onclick = toggleInfo; $('#ch-left').onclick = toggleInfo;
   $('#btn-mute').onclick = () => muteChat(S.cur);
   $('#btn-find').onclick = () => { $('#find-bar').classList.toggle('hidden'); $('#find-input').focus(); };
-  $('#find-close').onclick = () => { $('#find-bar').classList.add('hidden'); if (S.findQ) { S.findQ = ''; openChat(S.cur.id); } };
+  $('#find-close').onclick = () => { $('#find-bar').classList.add('hidden'); $('#find-input').placeholder = '在当前聊天里搜索，回车'; if (S.findQ || S.fromMode) { S.findQ = ''; S.fromMode = false; openChat(S.cur.id); } };
   $('#find-input').onkeydown = e => { if (e.key === 'Enter') findInChat(e.target.value.trim()); };
 }
 async function muteChat(d) { const want = !d.muted; if (await tryCall('toggle_mute', d.id, want) !== undefined) { d.muted = want; renderDialogs(); if (S.cur === d) renderHead(); toast(want ? '已静音' : '已取消静音', d.title); } }
+async function searchFrom(uid, name) {
+  const ms = await tryCall('search_from', S.cur.id, uid, 0, 80); if (!ms) return;
+  S.findQ = ''; S.fromMode = true; S.msgs = ms; S.noMore = true; renderMsgs(true);
+  $('#find-bar').classList.remove('hidden'); $('#find-input').value = ''; $('#find-input').placeholder = `正在看 ${name || 'TA'} 的 ${ms.length} 条消息，点「关闭」回到聊天`;
+  toast(`${name || 'TA'} 的消息`, `${ms.length} 条`);
+}
 async function findInChat(q) {
   if (!q || !S.cur) return; S.findQ = q;
   const ms = await tryCall('get_messages', S.cur.id, 0, 100, q); if (!ms) return;
