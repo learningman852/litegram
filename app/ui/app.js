@@ -888,9 +888,20 @@ async function openComments(postId) {
   $('#cmt-send').onclick = sendComment;
   $('#cmt-input').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendComment(); } };
   $('#cmt-list').onclick = e => { const img = e.target.closest('.media-box[data-open="1"] img'); if (img) { $('#viewer-img').src = img.src; $('#viewer').classList.remove('hidden'); } };
-  const r = await tryCall('get_comments', d.id, postId, 0, 80);
+  const r = await API.get_comments(d.id, postId, 0, 40);
   if (CM.post !== postId) return;
-  CM.list = r || []; renderComments(true);
+  if (!r || !r.ok) { $('#cmt-list').innerHTML = `<p class="muted small" style="padding:30px 10px;text-align:center">评论加载失败：${esc(r ? r.error.replace(/^\w+: /, '') : '无响应')}<br><a id="cmt-retry">重试</a></p>`; $('#cmt-retry').onclick = () => openComments(postId); return; }
+  CM.list = r.data; CM.noMore = r.data.length < 40; renderComments(true);
+  // load older comments when scrolled to the top
+  $('#cmt-list').onscroll = async ev => {
+    const box = ev.target; if (box.scrollTop > 80 || CM.loading || CM.noMore || !CM.list.length) return;
+    CM.loading = true; const h = box.scrollHeight;
+    const more = await API.get_comments(CM.chat, CM.post, CM.list[0].id, 40); CM.loading = false;
+    if (!more || !more.ok || CM.post !== postId) return;
+    if (more.data.length < 40) CM.noMore = true;
+    const have = new Set(CM.list.map(x => x.id)); CM.list = [...more.data.filter(x => !have.has(x.id)), ...CM.list];
+    renderComments(false); box.scrollTop = box.scrollHeight - h;
+  };
 }
 function renderComments(toBottom) {
   const box = $('#cmt-list'); if (!box) return;

@@ -866,17 +866,23 @@ class Core:
         """Comments under a channel post (they live in the linked discussion group)."""
         async def go():
             e = await self._entity(chat_id)
+            t0 = time.time()
             ms = await self.client.get_messages(e, reply_to=msg_id, limit=limit, offset_id=offset_id)
             out = []
+            disc = None
             for m in ms:
                 d = self._msg(m)
                 d["chat"] = utils.get_peer_id(m.peer_id)
-                try: self.entities.setdefault(d["chat"], await m.get_chat())
-                except Exception: pass
                 out.append(d)
+                disc = disc or d["chat"]
+            # remember the discussion group once (needed to load comment pictures); entities came with the response
+            if disc is not None and disc not in self.entities:
+                try: self.entities[disc] = await self.client.get_input_entity(disc)
+                except Exception: pass
             out.sort(key=lambda x: x["id"])
+            log(f"get_comments {chat_id}/{msg_id}: {len(out)} in {time.time()-t0:.1f}s")
             return out
-        return self.run(go(), 60)
+        return self.run(go(), 45)
 
     @safe
     def send_comment(self, chat_id, msg_id, text):
