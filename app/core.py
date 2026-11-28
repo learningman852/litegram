@@ -455,6 +455,24 @@ class Core:
             return out
         return self.run(go(), 90)
 
+    @safe
+    def dialog_info(self, chat_id):
+        """Minimal dialog entry for a chat that isn't in the loaded list yet (e.g. a new message arrived)."""
+        async def go():
+            e = await self._entity(chat_id)
+            kind = "user"
+            if isinstance(e, types.User): kind = "bot" if e.bot else "user"
+            elif isinstance(e, types.Channel): kind = "channel" if e.broadcast else "group"
+            elif isinstance(e, types.Chat): kind = "group"
+            ph = getattr(e, "photo", None)
+            return {"id": chat_id, "title": _name(e), "kind": kind, "unread": 0, "mentions": 0, "pinned": False, "archived": False,
+                    "muted": await self._chat_muted(chat_id, e), "last": "", "date": None,
+                    "has_photo": bool(ph) and not isinstance(ph, (types.UserProfilePhotoEmpty, types.ChatPhotoEmpty)),
+                    "username": getattr(e, "username", None), "verified": bool(getattr(e, "verified", False)),
+                    "members": getattr(e, "participants_count", None), "online": self._status(e),
+                    "contact": bool(getattr(e, "contact", False))}
+        return self.run(go(), 30)
+
     def _dialogs_safe(self, ds):
         out = []
         for d in ds:

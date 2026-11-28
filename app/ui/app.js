@@ -31,7 +31,9 @@ function lastSeen(s) {
   if (m < 1440) return `${Math.round(m / 60)} 小时前在线`;
   return `${dlgTime(s.slice(5))} 在线`;
 }
+const _recentToasts = new Map();
 function toast(title, body = '', kind = '', onclick) {
+  const k = title + '|' + body; if (Date.now() - (_recentToasts.get(k) || 0) < 10000) return; _recentToasts.set(k, Date.now());
   const el = document.createElement('div'); el.className = 'toast ' + kind;
   el.innerHTML = `<b>${esc(title)}</b>${esc(body)}`; el.onclick = () => { el.remove(); onclick && onclick(); };
   $('#toasts').appendChild(el); setTimeout(() => el.remove(), kind === 'err' ? 6000 : 4000);
@@ -60,7 +62,7 @@ function linkify(text, ents, hl) {
 const S = {
   cfg: null, me: null, dialogs: [], folder: 'all', query: '', globalRes: null,
   cur: null, msgs: [], loadingOld: false, noMore: false, reply: null, editing: null,
-  showFiltered: false, avatars: new Map(), media: new Map(), typing: new Map(), unseen: 0, findQ: '',
+  showFiltered: false, pendingDlg: new Map(), avatars: new Map(), media: new Map(), typing: new Map(), unseen: 0, findQ: '',
 };
 const BUILTIN = [['all', '全部'], ['unread', '未读'], ['user', '私聊'], ['group', '群组'], ['channel', '频道'], ['bot', '机器人'], ['archived', '归档']];
 let FOLDERS = BUILTIN;
@@ -172,7 +174,12 @@ function renderMe() {
   $('#me-box').innerHTML = `${avatarHTML(m.id, m.name, 'sm')}<div style="min-width:0"><div class="nm">${esc(m.name)}</div><div class="sub">${m.username ? '@' + esc(m.username) : '+' + esc(m.phone || '')}</div></div>`;
   observeAvatars($('#me-box'));
 }
-async function loadDialogs() {
+let _loadingDialogs = null;
+function loadDialogs() {
+  if (!_loadingDialogs) _loadingDialogs = _loadDialogs().finally(() => { _loadingDialogs = null; });
+  return _loadingDialogs;
+}
+async function _loadDialogs() {
   // 1) instant: last session's list from disk
   if (!S.dialogs.length) { try { const c = await call('cached_dialogs'); if (c && c.length) { S.dialogs = c; renderFolders(); renderDialogs(); } } catch {} }
   // 2) fast: newest 120 chats + folders in parallel
@@ -259,15 +266,26 @@ function renderDialogs() {
 }
 function upsertDialog(chatId, msg) {
   let d = S.dialogs.find(x => x.id === chatId);
-  if (!d) { loadDialogs(); return; }
+  if (!d) {
+    if (S.pendingDlg.has(chatId)) { S.pendingDlg.get(chatId).push(msg); return; }
+    S.pendingDlg.set(chatId, [msg]);
+    API.dialog_info(chatId).then(r => {
+      const msgs = S.pendingDlg.get(chatId) || []; S.pendingDlg.delete(chatId);
+      if (!r || !r.ok || S.dialogs.some(x => x.id === chatId)) return;
+      S.dialogs.push(r.data); msgs.forEach(m => m && upsertDialog(chatId, m));
+    });
+    return;
+  }
   if (msg) {
     let t = msg.service ? msg.text : ((mediaTag(msg.media) + ' ' + (msg.text || '')).trim());
     if (d.kind === 'group' && !msg.out && msg.sender) t = msg.sender + ': ' + t; else if (msg.out && d.kind !== 'channel') t = '你: ' + t;
     d.last = t.slice(0, 120); d.date = msg.date;
     if (!msg.out && !(S.cur && S.cur.id === chatId && document.hasFocus())) d.unread++;
   }
-  renderDialogs(); renderFolders();
+  scheduleListRender();
 }
+let _listRaf = 0;
+function scheduleListRender() { if (_listRaf) return; _listRaf = setTimeout(() => { _listRaf = 0; renderDialogs(); renderFolders(); }, 150); }
 const mediaTag = m => !m ? '' : ({ photo: '[图片]', sticker: '[贴纸]', video: '[视频]', voice: '[语音]', file: '[文件]', gif: '[GIF]', audio: '[音乐]', round: '[视频消息]', poll: '[投票]', geo: '[位置]', contact: '[名片]' }[m.kind] || '');
 
 // ---------- open chat ----------
@@ -789,7 +807,7 @@ window.onCore = ev => {
       break;
     }
     case 'mute': { const dl = S.dialogs.find(x => x.id === d.chat); if (dl) { dl.muted = d.muted; renderDialogs(); renderFolders(); if (S.cur === dl) renderHead(); } break; }
-    case 'mute_defaults': loadDialogs(); break;
+    case 'mute_defaults': API.load_all_dialogs(); break;
     case 'folders': loadFolders(false); break;
     case 'dialogs_all': mergeDialogs(d, true); renderFolders(); renderDialogs(); if (S.cur) { const c = S.dialogs.find(x => x.id === S.cur.id); if (c) S.cur = c; } break;
     case 'dialogs_all_failed': toast('完整聊天列表加载失败', d.error, 'err'); break;
