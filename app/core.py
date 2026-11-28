@@ -197,15 +197,20 @@ class Core:
 
     @safe
     def save_config(self, cfg):
-        need_reconnect = (cfg.get("proxy") != self.cfg.get("proxy") or cfg.get("api_id") != self.cfg.get("api_id")
-                          or cfg.get("api_hash") != self.cfg.get("api_hash"))
+        need_reconnect = any(k in cfg and cfg[k] != self.cfg.get(k) for k in ("proxy", "api_id", "api_hash"))
         self.cfg.update(cfg)
         save_cfg(self.cfg)
         if self.client and need_reconnect:
-            self.run(self.client.disconnect()); self.client = None
+            self.run(self._disconnect()); self.client = None
             return {"reconnect": True}
         self._apply_ghost()
         return {"reconnect": False}
+
+    async def _disconnect(self):
+        # TelegramClient.disconnect() must run on the client's own loop (calling it from a
+        # pywebview worker thread raises "There is no current event loop")
+        if self.client:
+            await self.client.disconnect()
 
     # ---------- connect / auth ----------
     @safe
@@ -1243,7 +1248,7 @@ class Core:
         def bye():
             time.sleep(0.5)
             try:
-                if self.client: self.run(self.client.disconnect(), 5)
+                if self.client: self.run(self._disconnect(), 5)
             except Exception: pass
             os._exit(0)
         threading.Thread(target=bye, daemon=True).start()

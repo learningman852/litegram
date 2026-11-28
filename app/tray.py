@@ -93,6 +93,6 @@ class Tray:
         try: self.icon.stop()
         except Exception: pass
         try:
-            if self.core.client: self.core.run(self.core.client.disconnect(), 5)
+            if self.core.client: self.core.run(self.core._disconnect(), 5)
         except Exception: pass
         os._exit(0)
