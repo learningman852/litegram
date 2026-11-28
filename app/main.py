@@ -32,7 +32,7 @@ def main():
     core = Core()
     api = build_api(core)
     win = webview.create_window(APP, resource(os.path.join("ui", "index.html")), js_api=api,
-                                width=1180, height=760, min_size=(820, 560), background_color="#f4f6fb")
+                                width=1180, height=760, min_size=(820, 560), background_color="#f4f6fb", text_select=True)
     core.window = win
     core.quitting = False
     from tray import Tray

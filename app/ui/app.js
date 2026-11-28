@@ -1202,7 +1202,7 @@ function bindStatic() {
   };
   $('#filter-bar').onclick = e => { if (e.target.id === 'toggle-filtered') { S.showFiltered = !S.showFiltered; renderMsgs(); } };
   $('#msgs-inner').oncontextmenu = e => { const r = e.target.closest('.mrow'); if (!r) return; const m = S.msgs.find(x => x.id === Number(r.dataset.mid)); if (m) msgCtx(e, m); };
-  $('#msgs-inner').ondblclick = e => { const r = e.target.closest('.mrow'); if (!r || S.cur.kind === 'channel') return; const m = S.msgs.find(x => x.id === Number(r.dataset.mid)); if (m) { getSelection().removeAllRanges(); setReply(m); } };
+  $('#msgs-inner').ondblclick = e => { if (e.target.closest('.text, .sname, .fwd, .webp, .fb-name')) return; const r = e.target.closest('.mrow'); if (!r || S.cur.kind === 'channel') return; const m = S.msgs.find(x => x.id === Number(r.dataset.mid)); if (m) { getSelection().removeAllRanges(); setReply(m); } };
   $('#viewer').onclick = () => $('#viewer').classList.add('hidden');
   const ta = $('#input');
   ta.addEventListener('input', () => { autoGrow(); if (S.cur && Date.now() - lastTyping > 5000) { lastTyping = Date.now(); API.typing(S.cur.id); } });

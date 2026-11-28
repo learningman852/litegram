@@ -337,3 +337,7 @@ body.rail-mode .fold-rail{display:flex} body.rail-mode .folders{display:none}
 .pll-idx{width:20px;text-align:center;color:#888;font-size:12px;flex:none}
 .player.idle .pl-list{opacity:1}
 .pl-auto{white-space:nowrap;flex:none}
+
+.text,.sname,.fwd,.rq,.webp,.fb-name,.fb-sub,.fc-text,.kv-row b,.hist-item,.tr{user-select:text;-webkit-user-select:text;cursor:text}
+.meta,.day,.avatar,.dlg,.folder,.rail-item,button{user-select:none;-webkit-user-select:none}
+::selection{background:color-mix(in srgb,var(--accent) 35%,transparent)}
