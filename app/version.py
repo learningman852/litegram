@@ -1,2 +1,2 @@
-VERSION = "1.4.8"
+VERSION = "1.4.9"
 REPO = "learningman852/litegram"

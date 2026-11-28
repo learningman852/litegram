@@ -233,6 +233,14 @@ function folderLayout() {
   const m = S.cfg.folder_layout || 'auto';
   return m === 'auto' ? (FOLDERS.length > 5 ? 'rail' : 'top') : m;
 }
+// Like Telegram Desktop: a folder without an emoji gets an icon from what it contains
+function defaultFolderIcon(f) {
+  if (!f) return 'folder';
+  const types = [['user', f.contacts || f.non_contacts], ['users', f.groups], ['megaphone', f.broadcasts], ['bot', f.bots]].filter(x => x[1]);
+  if (!f.include.length && !f.pinned.length && types.length === 1) return types[0][0];
+  if (!f.include.length && !f.pinned.length && f.exclude_read && types.length >= 3) return 'bell';
+  return 'folder';
+}
 const FOLDER_ICO = { all: 'chats', unread: 'bell', user: 'user', group: 'users', channel: 'megaphone', bot: 'bot', archived: 'archive' };
 function renderFolders() {
   pushUnread();
@@ -241,7 +249,7 @@ function renderFolders() {
   document.body.classList.toggle('rail-mode', rail);
   if (rail) {
     $('#fold-rail').innerHTML = FOLDERS.map(([k, n, emo]) => { const c = k === 'archived' ? 0 : cnt(k);
-      return `<button class="rail-item ${S.folder === k ? 'on' : ''}" data-f="${k}" title="${esc(n)}"><span class="ri-ico">${emo ? `<span class="emo">${emo}</span>` : (ICON[FOLDER_ICO[k] || 'folder'] || ICON.folder)}${c ? `<span class="ri-cnt">${c > 99 ? '99+' : c}</span>` : ''}</span><span class="ri-name">${esc(n)}</span></button>`; }).join('');
+      return `<button class="rail-item ${S.folder === k ? 'on' : ''}" data-f="${k}" title="${esc(n)}"><span class="ri-ico">${emo ? `<span class="emo">${emo}</span>` : (ICON[FOLDER_ICO[k] || defaultFolderIcon(S.tgFolders && S.tgFolders[k])] || ICON.folder)}${c ? `<span class="ri-cnt">${c > 99 ? '99+' : c}</span>` : ''}</span><span class="ri-name">${esc(n)}</span></button>`; }).join('');
     $('#folders').innerHTML = '';
   } else {
     $('#fold-rail').innerHTML = '';
