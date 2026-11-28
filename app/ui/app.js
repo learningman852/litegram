@@ -358,6 +358,7 @@ const mediaTag = m => !m ? '' : ({ photo: '[图片]', sticker: '[贴纸]', video
 async function openChat(id) {
   const d = S.dialogs.find(x => x.id === id) || (S.globalRes || []).find(x => x.id === id);
   if (!d) return;
+  if (document.body.classList.contains('cmt-open')) closeComments();
   S.cur = d; S.msgs = []; S.noMore = false; S.reply = null; S.editing = null; S.showFiltered = false; S.unseen = 0; S.findQ = '';
   $('#empty').classList.add('hidden'); $('#feed-view').classList.add('hidden'); $('#video-view').classList.add('hidden'); $('#chat-view').classList.remove('hidden'); $('#find-bar').classList.add('hidden');
   $('#reply-bar').classList.add('hidden'); $('#info-panel').classList.add('hidden');
@@ -880,11 +881,11 @@ const CM = { chat: null, post: null, list: [] };
 async function openComments(postId) {
   const d = S.cur; const post = S.msgs.find(x => x.id === postId) || {};
   CM.chat = d.id; CM.post = postId; CM.list = [];
-  const p = $('#info-panel'); p.classList.remove('hidden'); p.classList.add('cmt-panel');
-  p.innerHTML = `<div class="cmt-head"><b>评论</b><small id="cmt-count"></small><button class="icon-btn small" id="cmt-close">${ICON.x}</button></div>
+  const p = $('#info-panel'); p.classList.remove('hidden'); p.classList.add('cmt-panel'); document.body.classList.add('cmt-open');
+  p.innerHTML = `<div class="cmt-head"><button class="icon-btn" id="cmt-close" title="返回 (Esc)">${ICON.reply}</button><div class="cmt-ttl"><b>评论</b><small id="cmt-count"></small></div><span class="cmt-from">${esc(d.title)}</span></div>
     <div class="cmt-list" id="cmt-list"><div class="skeleton" style="height:60px;border-radius:12px"></div></div>
     <div class="cmt-comp"><textarea id="cmt-input" rows="1" placeholder="写评论…  Enter 发送"></textarea><button class="send-btn" id="cmt-send">${ICON.send}</button></div>`;
-  $('#cmt-close').onclick = () => { p.classList.add('hidden'); p.classList.remove('cmt-panel'); };
+  $('#cmt-close').onclick = closeComments;
   $('#cmt-send').onclick = sendComment;
   $('#cmt-input').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendComment(); } };
   $('#cmt-list').onclick = e => { const mb = e.target.closest('.media-box'), pv = e.target.closest('[data-cplay]') || (mb && mb.querySelector('[data-cplay]')); if (pv) return playCommentVideo(pv.dataset.cplay); const img = e.target.closest('.media-box[data-open="1"] img'); if (img) { $('#viewer-img').src = img.src; $('#viewer').classList.remove('hidden'); } };
@@ -903,6 +904,10 @@ async function openComments(postId) {
     renderComments(false); box.scrollTop = box.scrollHeight - h;
   };
 }
+function closeComments() {
+  const p = $('#info-panel'); p.classList.add('hidden'); p.classList.remove('cmt-panel'); document.body.classList.remove('cmt-open'); CM.post = null;
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('cmt-open') && $('#player').classList.contains('hidden') && $('#modal').classList.contains('hidden')) closeComments(); });
 function renderComments(toBottom) {
   const box = $('#cmt-list'); if (!box) return;
   const raw = CM.list.filter(m => !m.service && !(filterOf({ ...m }, 'group') || {}).action);
@@ -1070,7 +1075,7 @@ async function blockSender(id, name) {
 // ---------- info panel ----------
 async function toggleInfo() {
   const p = $('#info-panel'); if (!p.classList.contains('hidden') && !p.classList.contains('cmt-panel')) return p.classList.add('hidden');
-  const d = S.cur; p.classList.remove('hidden'); p.classList.remove('cmt-panel');
+  const d = S.cur; p.classList.remove('hidden'); p.classList.remove('cmt-panel'); document.body.classList.remove('cmt-open');
   p.innerHTML = `<button class="icon-btn close-x" id="ip-close" style="position:sticky;float:right;top:0">${ICON.x}</button><div class="ip-top">${avatarHTML(d.id, d.title, 'lg', d.has_photo)}<h3>${esc(d.title)}</h3><p class="muted small" id="ip-sub"></p></div><div class="kv" id="ip-kv"><div class="skeleton" style="height:120px;border-radius:12px"></div></div>`;
   observeAvatars(p); $('#ip-close').onclick = () => p.classList.add('hidden');
   const i = await tryCall('chat_info', d.id); if (!i || S.cur !== d) return;

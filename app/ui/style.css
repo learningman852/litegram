@@ -405,3 +405,17 @@ body.rail-mode .fold-rail{display:flex} body.rail-mode .folders{display:none}
 .cmt-album{width:100%;max-width:300px;margin:6px 0 2px}
 .cmt-album .media-box,.cmt-media{cursor:pointer}
 .cmt-media .play,.cmt-album .play{width:38px;height:38px}
+
+/* comments take over the chat area */
+body.cmt-open #chat{display:none}
+body.cmt-open .info-panel.cmt-panel{flex:1;width:auto;border-left:0;background:var(--chat-bg);animation:fadein .15s ease}
+body.cmt-open .cmt-head{background:color-mix(in srgb,var(--panel) 85%,transparent);backdrop-filter:blur(14px);padding:10px 14px;gap:10px}
+.cmt-ttl{display:flex;align-items:baseline;gap:8px;flex:1} .cmt-ttl b{font-size:15px} .cmt-ttl small{color:var(--muted)}
+.cmt-from{color:var(--muted);font-size:12.5px;max-width:40%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.cmt-open .cmt-list{padding:14px 18px}
+body.cmt-open .cmt{max-width:820px;margin:0 auto 4px;background:var(--panel);box-shadow:var(--shadow);border-radius:14px;padding:12px 14px}
+body.cmt-open .cmt:hover{background:var(--panel)}
+body.cmt-open .cmt-album{max-width:460px}
+body.cmt-open .cmt-media{max-width:420px;min-width:200px;min-height:140px}
+body.cmt-open .cmt-comp{max-width:820px;width:100%;margin:0 auto;border-top:0;padding:10px 18px 14px}
+body.cmt-open .cmt-comp textarea{background:var(--panel);box-shadow:var(--shadow)}
