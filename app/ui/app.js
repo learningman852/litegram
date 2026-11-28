@@ -217,7 +217,7 @@ async function loadFolders(silent) {
     FOLDERS = [];
     for (const f of fs) {
       if (f.default) FOLDERS.push(['all', '全部']);
-      else { S.tgFolders['tg' + f.id] = f; FOLDERS.push(['tg' + f.id, (f.emoticon && /\p{Extended_Pictographic}/u.test(f.emoticon) ? f.emoticon + ' ' : '') + f.title]); }
+      else { S.tgFolders['tg' + f.id] = f; FOLDERS.push(['tg' + f.id, f.title, f.emoticon && /\p{Extended_Pictographic}/u.test(f.emoticon) ? f.emoticon : '']); }
     }
     if (!FOLDERS.some(x => x[0] === 'all')) FOLDERS.unshift(['all', '全部']);
     FOLDERS.push(['archived', '归档']);
@@ -228,10 +228,25 @@ async function loadFolders(silent) {
 }
 let _unreadT;
 function pushUnread() { clearTimeout(_unreadT); _unreadT = setTimeout(() => { const n = S.dialogs.filter(d => !d.archived && !d.muted).reduce((a, d) => a + (d.unread || 0), 0); API.set_unread && API.set_unread(n); document.title = n ? `(${n}) LiteGram` : 'LiteGram'; }, 300); }
+function folderLayout() {
+  const m = S.cfg.folder_layout || 'auto';
+  return m === 'auto' ? (FOLDERS.length > 5 ? 'rail' : 'top') : m;
+}
+const FOLDER_ICO = { all: 'chats', unread: 'bell', user: 'user', group: 'users', channel: 'megaphone', bot: 'bot', archived: 'archive' };
 function renderFolders() {
   pushUnread();
   const cnt = k => S.dialogs.filter(d => folderMatch(d, k) && d.unread && !d.muted).length;
-  $('#folders').innerHTML = FOLDERS.map(([k, n]) => { const c = k === 'archived' ? 0 : cnt(k); return `<button class="folder ${S.folder === k ? 'on' : ''}" data-f="${k}">${n}${c ? `<span class="cnt">${c}</span>` : ''}</button>`; }).join('');
+  const rail = folderLayout() === 'rail';
+  document.body.classList.toggle('rail-mode', rail);
+  if (rail) {
+    $('#fold-rail').innerHTML = FOLDERS.map(([k, n, emo]) => { const c = k === 'archived' ? 0 : cnt(k);
+      return `<button class="rail-item ${S.folder === k ? 'on' : ''}" data-f="${k}" title="${esc(n)}"><span class="ri-ico">${emo ? `<span class="emo">${emo}</span>` : (ICON[FOLDER_ICO[k] || 'folder'] || ICON.folder)}${c ? `<span class="ri-cnt">${c > 99 ? '99+' : c}</span>` : ''}</span><span class="ri-name">${esc(n)}</span></button>`; }).join('');
+    $('#folders').innerHTML = '';
+  } else {
+    $('#fold-rail').innerHTML = '';
+    $('#folders').innerHTML = FOLDERS.map(([k, n, emo]) => { const c = k === 'archived' ? 0 : cnt(k); return `<button class="folder ${S.folder === k ? 'on' : ''}" data-f="${k}">${emo ? emo + ' ' : ''}${esc(n)}${c ? `<span class="cnt">${c}</span>` : ''}</button>`; }).join('');
+    const on = $('#folders .folder.on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
 }
 // Same rules as Telegram Desktop's ChatFilter::contains
 function tgMatch(d, f) {
@@ -659,6 +674,7 @@ function drawSet() {
     const ACC = ['#3b82f6', '#8b5cf6', '#10b981', '#f43f5e', '#f59e0b', '#0ea5e9', '#64748b'];
     h = `<h2>外观</h2><p class="desc">深浅色和主题色。</p>
     <div class="card">${opt('s-dark', '深色模式', '左下角的月亮按钮也能切', draft.theme === 'dark')}${opt('s-notify', '新消息桌面通知', '窗口不在前台时弹 Windows 通知；静音设置和手机同步', draft.notify)}${opt('s-notify-at', '静音的聊天里 @我 / 回复我 仍然提醒', '和官方客户端一样；关掉后静音聊天完全不弹', draft.notify_mentions !== false)}</div>
+    <div class="card" style="padding:14px"><label>分组显示方式<select id="s-flayout">${[['auto', '自动（分组多时放左侧竖栏）'], ['rail', '左侧竖栏（像官方桌面版）'], ['top', '顶部标签（可滚轮左右滑）']].map(([k, n]) => `<option value="${k}" ${(draft.folder_layout || 'auto') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
     <h2 style="font-size:15px;margin:18px 0 10px">主题色</h2><div class="swatches">${ACC.map(c => `<div class="sw ${draft.accent === c ? 'on' : ''}" data-acc="${c}" style="background:${c}"></div>`).join('')}</div>`;
   } else if (setTab === 'net') {
     const p = draft.proxy;
@@ -708,7 +724,7 @@ function readSet() {
     $$('[data-ra]').forEach(el => f.rules[el.dataset.ra].action = el.value);
   } else if (setTab === 'ghost') draft.ghost = { no_read: v('s-g-read').checked, no_typing: v('s-g-type').checked, offline: v('s-g-off').checked };
   else if (setTab === 'shield') draft.antirecall = v('s-ar').checked;
-  else if (setTab === 'look') { draft.theme = v('s-dark').checked ? 'dark' : 'light'; draft.notify = v('s-notify').checked; draft.notify_mentions = v('s-notify-at').checked; }
+  else if (setTab === 'look') { draft.theme = v('s-dark').checked ? 'dark' : 'light'; draft.notify = v('s-notify').checked; draft.notify_mentions = v('s-notify-at').checked; draft.folder_layout = v('s-flayout').value; }
   else if (setTab === 'net') { draft.proxy = { enabled: v('s-px-on').checked, type: v('s-px-type').value, host: v('s-px-host').value.trim(), port: Number(v('s-px-port').value) || 0, user: v('s-px-user').value, password: v('s-px-pass').value }; draft.translate_to = v('s-tl').value; }
 }
 function bindSet(b) {
@@ -728,7 +744,7 @@ function bindSet(b) {
       readSet(); draft.filters.rules = draft.filters.rules.filter(r => r.pattern);
       for (const r of draft.filters.rules) if (r.regex) try { new RegExp(r.pattern) } catch { return toast('正则写错了', r.pattern, 'err'); }
       const r = await tryCall('save_config', draft); if (!r) return;
-      S.cfg = draft; applyTheme(); closeModal(); toast('已保存');
+      S.cfg = draft; applyTheme(); closeModal(); toast('已保存'); renderFolders();
       if (r.reconnect) { toast('正在用新代理重连…'); const c = await tryCall('connect'); if (c && c.authorized) loadDialogs(); }
       if (S.cur) renderMsgs();
     }
@@ -855,6 +871,9 @@ function bindStatic() {
   $('#f-pw').onkeydown = e => { if (e.key === 'Enter') $('#btn-pw').click(); };
   // sidebar
   $('#folders').oncontextmenu = e => { e.preventDefault(); showCtx(e.clientX, e.clientY, [{ icon: 'history', label: '重新同步分组', fn: async () => { await loadFolders(false); toast('分组已同步', `${Object.keys(S.tgFolders || {}).length} 个分组`); } }]); };
+  $('#fold-rail').onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; S.folder = b.dataset.f; renderFolders(); renderDialogs(); };
+  $('#fold-rail').oncontextmenu = e => $('#folders').oncontextmenu(e);
+  $('#folders').addEventListener('wheel', e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); $('#folders').scrollLeft += e.deltaY; } }, { passive: false });
   $('#folders').onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; S.folder = b.dataset.f; renderFolders(); renderDialogs(); };
   $('#dlg-list').onclick = e => { const d = e.target.closest('.dlg'); if (!d) return; if (d.dataset.gid) { const id = Number(d.dataset.gid); const r = S.globalRes.find(x => x.id === id); if (!S.dialogs.some(x => x.id === id)) S.dialogs.push({ ...r, unread: 0, mentions: 0, last: '', date: null, has_photo: true, temp: true }); openChat(id); } else openChat(Number(d.dataset.id)); };
   $('#dlg-list').oncontextmenu = e => {

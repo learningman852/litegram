@@ -250,3 +250,14 @@ mark{background:color-mix(in srgb,var(--warn) 45%,transparent);color:inherit;bor
 .dl-item{display:flex;gap:10px;align-items:center;padding:10px;border-radius:10px} .dl-item:hover{background:var(--hover)}
 .dl-item .fb-ico{width:38px;height:38px} .dl-item .t{flex:1;min-width:0} .dl-item .t b{display:block;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} .dl-item .t small{color:var(--muted);font-size:12px}
 .dl-item.missing{opacity:.5}
+
+.fold-rail{display:none;width:78px;flex:none;background:var(--panel-2);border-right:1px solid var(--line);overflow-y:auto;padding:8px 6px;flex-direction:column;gap:2px}
+.fold-rail::-webkit-scrollbar{width:0}
+body.rail-mode .fold-rail{display:flex} body.rail-mode .folders{display:none}
+.rail-item{border:0;background:transparent;border-radius:12px;padding:8px 2px 7px;display:flex;flex-direction:column;align-items:center;gap:4px;cursor:pointer;color:var(--muted);transition:.12s}
+.rail-item:hover{background:var(--hover);color:var(--text)}
+.rail-item.on{background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}
+.ri-ico{position:relative;width:28px;height:28px;display:grid;place-items:center}
+.ri-ico svg{width:22px;height:22px} .ri-ico .emo{font-size:21px;line-height:1}
+.ri-cnt{position:absolute;top:-5px;right:-10px;background:var(--accent);color:#fff;font-size:10.5px;font-weight:700;border-radius:9px;padding:0 5px;line-height:16px;min-width:16px;text-align:center;border:2px solid var(--panel-2)}
+.ri-name{font-size:11.5px;font-weight:600;line-height:1.25;max-width:70px;text-align:center;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all}
