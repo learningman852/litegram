@@ -1,0 +1,67 @@
+name: iOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths: [ 'ios/**', '.github/workflows/ios.yml' ]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch Telegram-iOS
+        run: |
+          set -e
+          UP=$(cat ios/UPSTREAM)
+          sudo mkdir -p /Users/Shared && sudo chown $(whoami) /Users/Shared
+          git clone https://github.com/TelegramMessenger/Telegram-iOS.git /Users/Shared/telegram-ios
+          cd /Users/Shared/telegram-ios
+          git checkout "$UP"
+          git submodule update --init --recursive --depth 1 -j 8
+          df -h /
+
+      - name: Xcode
+        run: |
+          XCODE_VERSION=$(python3 -c 'import json;print(json.load(open("/Users/Shared/telegram-ios/versions.json"))["xcode"])')
+          sudo xcode-select -s /Applications/Xcode_$XCODE_VERSION.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Apply LiteGram patches
+        run: |
+          cd /Users/Shared/telegram-ios
+          python3 $GITHUB_WORKSPACE/ios/patch.py
+
+      - name: Build
+        run: |
+          set -x
+          cd /Users/Shared/telegram-ios
+          BUILD_NUMBER=$(( $(cat build_number_offset) + $(git rev-list --count HEAD) ))
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> $GITHUB_ENV
+          echo "TG_VERSION=$(python3 -c 'import json;print(json.load(open("versions.json"))["app"])')" >> $GITHUB_ENV
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 -u build-system/Make/Make.py \
+            --bazelUserRoot="/private/var/tmp/_bazel_containerhost" \
+            build \
+            --configurationPath="build-system/litegram-configuration.json" \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration=release_arm64 \
+            --buildNumber="$BUILD_NUMBER"
+          mkdir -p $GITHUB_WORKSPACE/out
+          cp bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa $GITHUB_WORKSPACE/out/LiteGram-iOS.ipa
+          ls -la $GITHUB_WORKSPACE/out
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(cat ios/VERSION)
+          gh release delete "ios-v$V" -y --cleanup-tag 2>/dev/null || true
+          gh release create "ios-v$V" out/LiteGram-iOS.ipa --title "LiteGram iOS $V" --prerelease \
+            --notes "LiteGram for iOS $V，基于 Telegram iOS ${TG_VERSION}（build ${BUILD_NUMBER}）。未签名 IPA，用 AltStore / Sideloadly / 爱思助手 等工具自签安装。"
