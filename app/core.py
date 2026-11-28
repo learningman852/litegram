@@ -1676,7 +1676,8 @@ class Core:
 
     @safe
     def ai_mark(self, chat_id, msg_id, is_ad):
-        self._ai_cache()[f"{chat_id}:{msg_id}"] = bool(is_ad); self._ai_save(); return True
+        # manual marks are stored as "ad"/"ok" so they always beat the model and work in channels too
+        self._ai_cache()[f"{chat_id}:{msg_id}"] = "ad" if is_ad else "ok"; self._ai_save(); return True
 
     @safe
     def ai_test(self):

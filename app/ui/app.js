@@ -406,7 +406,10 @@ function filterOf(m, kind) {
   for (const r of compiledRules()) { if (r.chat && r.chat !== cid) continue; if (r.re ? r.re.test(hay) : low.includes(r.p)) return { action: r.action, why: r.raw }; }
   const ai = S.cfg.ai || {};
   const isChan = (kind || (S.cur && S.cur.id === cid && S.cur.kind)) === 'channel' || m.post;
-  if (ai.enabled && cid != null && !isChan && AI.res.get(`${cid}:${m.id}`) === true) return { action: ai.action || 'collapse', why: 'AI 判定为广告', ai: true };
+  const v = cid != null ? AI.res.get(`${cid}:${m.id}`) : undefined;
+  if (v === 'ad') return { action: ai.action || 'collapse', why: '你标记的广告', ai: true };
+  if (v === 'ok') return null;
+  if (ai.enabled && cid != null && !isChan && v === true) return { action: ai.action || 'collapse', why: 'AI 判定为广告', ai: true };
   return null;
 }
 
@@ -486,7 +489,7 @@ function renderMsgs(toBottom, keepAnchor) {
   vis.forEach((v, i) => {
     const d = new Date(v.m.date).toDateString();
     if (d !== lastDay) { html += `<div class="day">${dayLabel(new Date(v.m.date))}</div>`; lastDay = d; }
-    if (v.col) { html += `<div class="collapsed" data-uncol="${v.m.id}">${ICON.eyeOff}已折叠 ${esc(v.m.sender || '')} 的一条消息 · ${v.why === 'AI 判定为广告' ? 'AI 判定为广告' : `命中「${esc(v.why)}」`}</div>`; return; }
+    if (v.col) { html += `<div class="collapsed" data-uncol="${v.m.id}">${ICON.eyeOff}已折叠${v.m.sender ? ' ' + esc(v.m.sender) + ' 的' : ''}一条消息 · ${['AI 判定为广告', '你标记的广告'].includes(v.why) ? v.why : `命中「${esc(v.why)}」`}</div>`; return; }
     const p = vis[i - 1], n = vis[i + 1];
     html += msgHTML(v.m, p && !p.col ? p.m : null, n && !n.col ? n.m : null);
   });
@@ -502,6 +505,7 @@ function renderMsgs(toBottom, keepAnchor) {
   if (S.cur && autoTrOn(S.cur.id)) queueAutoTr();
   // AI only judges group chats and comment sections: a channel's own posts are what you subscribed to
   if (S.cur && S.cur.kind === 'group') aiQueue(S.cur.id, S.cur.title, S.msgs);
+  else if (S.cur && S.cur.kind === 'channel') aiLoadMarks(S.cur.id, S.msgs);
 }
 
 // ---------- AI ad detection ----------
@@ -517,6 +521,13 @@ async function aiQueue(chat, title, msgs) {
   // 1) cached verdicts, instantly
   try { const c = await call('ai_cached', chat, items.map(x => x.id)); let hit = false; for (const [k, v] of Object.entries(c)) { AI.res.set(`${chat}:${k}`, v); if (v) hit = true; } if (hit) aiRerender(chat); const rest = items.filter(x => !(String(x.id) in c)); if (!rest.length) return; AI.q.push({ chat, title, items: rest.slice(-60) }); } catch { return; }
   aiPump();
+}
+async function aiLoadMarks(chat, msgs) {
+  const ids = msgs.filter(m => !AI.res.has(`${chat}:${m.id}`) && !AI.asked.has(`m${chat}:${m.id}`)).map(m => m.id); if (!ids.length) return;
+  ids.forEach(i => AI.asked.add(`m${chat}:${i}`));
+  const r = await API.ai_cached(chat, ids); if (!r || !r.ok) return;
+  let hit = false; for (const [k, v] of Object.entries(r.data)) { AI.res.set(`${chat}:${k}`, v); if (v === 'ad') hit = true; }
+  if (hit) aiRerender(chat);
 }
 async function aiPump() {
   if (AI.busy || !AI.q.length) return; AI.busy = true;
@@ -534,8 +545,10 @@ async function aiPump() {
 let _aiRT;
 function aiRerender(chat) { clearTimeout(_aiRT); _aiRT = setTimeout(() => { if (document.body.classList.contains('cmt-open') && CM.list.length && CM.list[0].chat === chat) renderComments(false); if (S.cur && S.cur.id === chat && !$('#chat-view').classList.contains('hidden')) renderMsgs(nearBottom()); if (!$('#feed-view').classList.contains('hidden')) renderFeed(); }, 200); }
 async function aiMark(m, isAd) {
-  const chat = m.chat || S.cur.id; AI.res.set(`${chat}:${m.id}`, isAd); await tryCall('ai_mark', chat, m.id, isAd);
-  toast(isAd ? '已标为广告' : '已标为不是广告', '以后这条不再判断'); renderMsgs();
+  const chat = m.chat || S.cur.id;
+  const ids = m.album ? m.album.map(x => x.id) : (m.grouped ? S.msgs.filter(x => x.grouped === m.grouped).map(x => x.id) : [m.id]);
+  for (const id of ids) { AI.res.set(`${chat}:${id}`, isAd ? 'ad' : 'ok'); await tryCall('ai_mark', chat, id, isAd); }
+  toast(isAd ? '已标为广告' : '已标为不是广告', isAd ? '这条已折叠，可在设置里改成直接隐藏' : '以后这条不再判断'); renderMsgs();
 }
 const AI_PRESETS = { jev: ['https://api.typesafe.ai/v1/systemone', 'jev-latest', true], deepseek: ['https://api.deepseek.com', 'deepseek-chat', false], openai: ['https://api.openai.com/v1', 'gpt-4o-mini', true], custom: ['', '', false] };
 
@@ -1079,7 +1092,7 @@ function msgCtx(e, m) {
   if (m.out && !m.media && !m.deleted) items.push({ icon: 'edit', label: '编辑', fn: () => setReply(m, true) });
   items.push('-');
   items.push({ icon: 'filter', label: sel ? `把「${sel.slice(0, 10)}」加入屏蔽词` : '添加屏蔽词…', fn: () => ruleDialog(m, sel) });
-  if ((S.cfg.ai || {}).enabled && !m.out && S.cur.kind !== 'user') { const isAd = AI.res.get(`${S.cur.id}:${m.id}`) === true; items.push({ icon: 'bot', label: isAd ? 'AI 判断错了，不是广告' : 'AI：标为广告', fn: () => aiMark(m, !isAd) }); }
+  if (!m.out && S.cur.kind !== 'user') { const v = AI.res.get(`${S.cur.id}:${m.id}`), isAd = v === 'ad' || (v === true && (S.cfg.ai || {}).enabled && S.cur.kind === 'group'); items.push({ icon: 'bot', label: isAd ? '不是广告（取消标记）' : '标为广告', fn: () => aiMark(m, !isAd) }); }
   if (!m.out && m.sender_id && S.cur.kind === 'group') items.push({ icon: 'ban', label: `屏蔽 ${m.sender || '此人'} 的消息`, fn: () => blockSender(m.sender_id, m.sender) });
   items.push({ icon: 'hash', label: `复制消息 ID（${m.id}）`, fn: () => navigator.clipboard.writeText(String(m.id)) });
   if (m.sender_id) items.push({ icon: 'user', label: `复制发送者 ID`, fn: () => navigator.clipboard.writeText(String(m.sender_id)) });
