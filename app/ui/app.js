@@ -410,13 +410,19 @@ function msgHTML(m, prev, next) {
   const same = (a, b) => a && b && !a.service && !b.service && a.sender_id === b.sender_id && a.out === b.out && Math.abs(new Date(a.date) - new Date(b.date)) < 300000 && new Date(a.date).toDateString() === new Date(b.date).toDateString();
   const first = !same(prev, m), last = !same(m, next);
   const showName = isGroup && !m.out && first;
-  const md = m.media; const onlyMedia = md && ['photo', 'gif', 'video', 'round'].includes(md.kind) && !m.text;
+  const md = m.media; const onlyMedia = (m.album ? true : md && ['photo', 'gif', 'video', 'round'].includes(md.kind)) && !m.text;
   let inner = '';
   if (showName) inner += `<div class="sname" style="color:${nameColor(m.sender_id)}" data-sender="${m.sender_id}">${esc(m.sender)}</div>`;
   if (m.fwd) inner += `<div class="fwd">转发自 <b>${esc(m.fwd)}</b></div>`;
   if (m.reply_to) { const r = S.msgs.find(x => x.id === m.reply_to); inner += `<div class="rq" data-jump="${m.reply_to}"><div><b>${esc(r ? (r.out ? '你' : r.sender || chat.title) : '回复')}</b><span>${esc(r ? (mediaTag(r.media) + ' ' + (r.text || '')).trim() : '一条较早的消息')}</span></div></div>`; }
   const key = `${chat.id}:${m.id}`;
-  if (md) {
+  if (m.album) {
+    const parts = m.album.filter(x => x.media && ['photo', 'video', 'gif'].includes(x.media.kind));
+    const n = parts.length;
+    inner += `<div class="album a${Math.min(n, 7)}">${parts.map(x => `<div class="media-box skeleton" data-media="${chat.id}:${x.id}" data-open="${x.media.kind === 'photo' ? 1 : 0}">${x.media.kind !== 'photo' ? `<div class="play" data-play="${x.id}" data-kind="${x.media.kind}">${ICON.play}</div>` : ''}</div>`).join('')}</div>`;
+    const files = m.album.filter(x => x.media && ['file', 'audio'].includes(x.media.kind));
+    files.forEach(x => { inner += `<div class="filebox" data-dl="${x.id}"><div class="fb-ico">${ICON.file}</div><div><div class="fb-name">${esc(x.media.name || '文件')}</div><div class="fb-sub">${fmtSize(x.media.size)} · 点击下载</div></div></div>`; });
+  } else if (md) {
     if (md.kind === 'photo' || md.kind === 'gif' || md.kind === 'video' || md.kind === 'round')
       inner += `<div class="media-box skeleton" data-media="${key}" data-open="${md.kind === 'photo' ? 1 : 0}" data-fallback="${esc(`<div class='muted small' style='padding:20px'>${mediaTag(md)}</div>`)}">${md.kind !== 'photo' ? `<div class="play" data-play="${m.id}" data-kind="${md.kind}">${ICON.play}</div>` : ''}</div>`;
     else if (md.kind === 'sticker') inner += md.static ? `<div class="media-box stk skeleton" data-media="${key}" style="background:transparent;min-width:0" data-fallback="<span style='font-size:64px'>${esc(md.emoji)}</span>"></div>` : `<span style="font-size:64px;line-height:1.1">${esc(md.emoji || '🎭')}</span>`;
@@ -440,6 +446,7 @@ function msgHTML(m, prev, next) {
   metaBits.push(`<span>${hm(new Date(m.date))}</span>`);
   if (!onlyMedia || m.deleted) inner += `<span class="meta">${metaBits.join('')}</span>`;
   if (m.buttons && m.buttons.length) inner += `<div class="kb">${m.buttons.map(r => `<div class="kb-row">${r.map(b => `<button ${b.url ? `data-url="${esc(b.url)}"` : 'disabled'}>${esc(b.text)}</button>`).join('')}</div>`).join('')}</div>`;
+  if (m.comments != null) inner += `<div class="cmt-btn" data-cmt="${m.id}">${ICON.chats}<span>${m.comments ? m.comments + ' 条评论' : '发表评论'}</span><i>›</i></div>`;
   const av = isGroup && !m.out ? avatarHTML(m.sender_id, m.sender, 'sm') : '';
   const cls = ['bubble', onlyMedia ? 'media-only' : '', md && md.kind === 'sticker' ? 'sticker' : '', m.deleted ? 'deleted' : ''].join(' ');
   return `<div class="mrow ${m.out ? 'out' : ''} ${first ? 'first' : ''} ${last ? 'last' : ''}" data-mid="${m.id}">${av}<div class="${cls}">${inner}</div></div>`;
@@ -457,6 +464,16 @@ function renderMsgs(toBottom, keepAnchor) {
     if (f && m.grouped && !S.showFiltered) { if (seenGroup.has(m.grouped)) { if (f.action === 'hide') hidden++; continue; } seenGroup.add(m.grouped); }
     if (f && !S.showFiltered) { if (f.action === 'hide') { hidden++; continue; } collapsed++; vis.push({ col: true, m, why: f.why }); continue; }
     vis.push({ m });
+  }
+  // merge consecutive album parts into one bubble, like the phone app
+  for (let i = vis.length - 1; i > 0; i--) {
+    const a = vis[i - 1], b = vis[i];
+    if (!a.col && !b.col && a.m.grouped && a.m.grouped === b.m.grouped) {
+      const parts = [...(a.m.album || [a.m]), ...(b.m.album || [b.m])];
+      const cap = parts.find(x => x.text) || parts[0];
+      a.m = { ...cap, album: parts, date: parts[parts.length - 1].date, media: null, comments: parts.map(x => x.comments).find(x => x != null) ?? null };
+      vis.splice(i, 1);
+    }
   }
   let html = '', lastDay = '';
   vis.forEach((v, i) => {
@@ -857,6 +874,41 @@ async function playAudio(el) {
   el.outerHTML = `<audio class="inline" src="${base}/v/${S.cur.id}/${id}" controls autoplay style="width:280px;margin:4px 0"></audio>`;
 }
 
+// ---------- channel comments ----------
+const CM = { chat: null, post: null, list: [] };
+async function openComments(postId) {
+  const d = S.cur; const post = S.msgs.find(x => x.id === postId) || {};
+  CM.chat = d.id; CM.post = postId; CM.list = [];
+  const p = $('#info-panel'); p.classList.remove('hidden'); p.classList.add('cmt-panel');
+  p.innerHTML = `<div class="cmt-head"><b>评论</b><small id="cmt-count"></small><button class="icon-btn small" id="cmt-close">${ICON.x}</button></div>
+    <div class="cmt-post">${esc((post.text || '').slice(0, 120)) || '<span class="muted">（图片/视频）</span>'}</div>
+    <div class="cmt-list" id="cmt-list"><div class="skeleton" style="height:60px;border-radius:12px"></div></div>
+    <div class="cmt-comp"><textarea id="cmt-input" rows="1" placeholder="写评论…  Enter 发送"></textarea><button class="send-btn" id="cmt-send">${ICON.send}</button></div>`;
+  $('#cmt-close').onclick = () => { p.classList.add('hidden'); p.classList.remove('cmt-panel'); };
+  $('#cmt-send').onclick = sendComment;
+  $('#cmt-input').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendComment(); } };
+  $('#cmt-list').onclick = e => { const img = e.target.closest('.media-box[data-open="1"] img'); if (img) { $('#viewer-img').src = img.src; $('#viewer').classList.remove('hidden'); } };
+  const r = await tryCall('get_comments', d.id, postId, 0, 80);
+  if (CM.post !== postId) return;
+  CM.list = r || []; renderComments(true);
+}
+function renderComments(toBottom) {
+  const box = $('#cmt-list'); if (!box) return;
+  const vis = CM.list.filter(m => !m.service && !(filterOf({ ...m }, 'group') || {}).action);
+  $('#cmt-count').textContent = vis.length ? `${vis.length} 条` : '';
+  box.innerHTML = vis.map(m => `<div class="cmt"><div>${avatarHTML(m.sender_id, m.sender, 'sm')}</div><div class="cmt-b"><div class="cmt-n"><b style="color:${nameColor(m.sender_id)}">${esc(m.sender || '匿名')}</b><small>${new Date(m.date).toDateString() === new Date().toDateString() ? hm(new Date(m.date)) : dlgTime(m.date) + ' ' + hm(new Date(m.date))}</small></div>
+    ${m.reply_to && m.reply_to !== CM.post ? (() => { const r = CM.list.find(x => x.id === m.reply_to); return r ? `<div class="rq"><div><b>${esc(r.sender || '')}</b><span>${esc((r.text || '').slice(0, 60))}</span></div></div>` : ''; })() : ''}
+    ${m.media && ['photo', 'video', 'gif'].includes(m.media.kind) ? `<div class="media-box skeleton cmt-media" data-media="${m.chat}:${m.id}" data-open="${m.media.kind === 'photo' ? 1 : 0}"></div>` : m.media && m.media.kind === 'sticker' ? `<span style="font-size:42px">${esc(m.media.emoji || '🎭')}</span>` : ''}
+    ${m.text ? `<div class="text">${linkify(m.text, m.entities)}</div>` : ''}</div></div>`).join('') || '<p class="muted small" style="padding:30px 0;text-align:center">还没有评论，来抢沙发</p>';
+  observeAvatars(box); $$('[data-media]', box).forEach(b => S.media.has(b.dataset.media) ? loadMedia(b) : mObs.observe(b));
+  if (toBottom) box.scrollTop = box.scrollHeight;
+}
+async function sendComment() {
+  const ta = $('#cmt-input'), t = ta.value.trim(); if (!t) return; ta.value = '';
+  const m = await tryCall('send_comment', CM.chat, CM.post, t);
+  if (m) { CM.list.push(m); renderComments(true); const pm = S.msgs.find(x => x.id === CM.post); if (pm) { pm.comments = (pm.comments || 0) + 1; renderMsgs(); } }
+}
+
 // ---------- send ----------
 async function doSend() {
   const ta = $('#input'), text = ta.value.trim(); if (!text || !S.cur) return;
@@ -980,8 +1032,8 @@ async function blockSender(id, name) {
 
 // ---------- info panel ----------
 async function toggleInfo() {
-  const p = $('#info-panel'); if (!p.classList.contains('hidden')) return p.classList.add('hidden');
-  const d = S.cur; p.classList.remove('hidden');
+  const p = $('#info-panel'); if (!p.classList.contains('hidden') && !p.classList.contains('cmt-panel')) return p.classList.add('hidden');
+  const d = S.cur; p.classList.remove('hidden'); p.classList.remove('cmt-panel');
   p.innerHTML = `<button class="icon-btn close-x" id="ip-close" style="position:sticky;float:right;top:0">${ICON.x}</button><div class="ip-top">${avatarHTML(d.id, d.title, 'lg', d.has_photo)}<h3>${esc(d.title)}</h3><p class="muted small" id="ip-sub"></p></div><div class="kv" id="ip-kv"><div class="skeleton" style="height:120px;border-radius:12px"></div></div>`;
   observeAvatars(p); $('#ip-close').onclick = () => p.classList.add('hidden');
   const i = await tryCall('chat_info', d.id); if (!i || S.cur !== d) return;
@@ -1295,6 +1347,7 @@ function bindStatic() {
     const h = e.target.closest('[data-hist]'); if (h) return showHistory(S.msgs.find(m => m.id === Number(h.dataset.hist)));
     const c = e.target.closest('[data-uncol]'); if (c) { const m = S.msgs.find(x => x.id === Number(c.dataset.uncol)); c.outerHTML = msgHTML(m, null, null); observeAvatars($('#msgs-inner')); $$('[data-media]', $('#msgs-inner')).forEach(b => mObs.observe(b)); return; }
     if (e.target.id === 'toggle-filtered') return;
+    const cm = e.target.closest('[data-cmt]'); if (cm) return openComments(Number(cm.dataset.cmt));
     const mb = e.target.closest('.media-box'), pl = e.target.closest('[data-play]') || (mb && !mb.querySelector('video') && mb.querySelector('[data-play]'));
     if (pl) return playVideo(pl);
     const ap = e.target.closest('[data-aplay]'); if (ap) return playAudio(ap);

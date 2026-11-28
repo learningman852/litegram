@@ -402,6 +402,7 @@ class Core:
             "sender_id": m.sender_id, "sender": _name(sender) if sender else "", "post": bool(m.post),
             "reply_to": m.reply_to_msg_id, "fwd": fwd, "media": self._media(m), "views": m.views,
             "via_bot": bool(m.via_bot_id), "buttons": buttons, "grouped": m.grouped_id,
+            "comments": (m.replies.replies if m.replies is not None and getattr(m.replies, "comments", False) else None),
             "entities": [{"t": type(e).__name__, "o": e.offset, "l": e.length, "u": getattr(e, "url", None)} for e in (m.entities or [])],
         }
 
@@ -859,6 +860,32 @@ class Core:
             for k in sorted(w, key=lambda k: w[k].get("ts", 0))[:len(w) - 500]: w.pop(k)
         with open(self._watch_path(), "w", encoding="utf-8") as f: json.dump(w, f, ensure_ascii=False)
         return True
+
+    @safe
+    def get_comments(self, chat_id, msg_id, offset_id=0, limit=60):
+        """Comments under a channel post (they live in the linked discussion group)."""
+        async def go():
+            e = await self._entity(chat_id)
+            ms = await self.client.get_messages(e, reply_to=msg_id, limit=limit, offset_id=offset_id)
+            out = []
+            for m in ms:
+                d = self._msg(m)
+                d["chat"] = utils.get_peer_id(m.peer_id)
+                try: self.entities.setdefault(d["chat"], await m.get_chat())
+                except Exception: pass
+                out.append(d)
+            out.sort(key=lambda x: x["id"])
+            return out
+        return self.run(go(), 60)
+
+    @safe
+    def send_comment(self, chat_id, msg_id, text):
+        async def go():
+            e = await self._entity(chat_id)
+            m = await self.client.send_message(e, text, comment_to=msg_id)
+            d = self._msg(m); d["chat"] = utils.get_peer_id(m.peer_id)
+            return d
+        return self.run(go())
 
     @safe
     def media_base(self):
