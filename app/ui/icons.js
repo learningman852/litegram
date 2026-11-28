@@ -48,5 +48,10 @@ window.ICON = {
   chats: _i('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'),
   archive: _i('<rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/>'),
   folder: _i('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>'),
+  film: _i('<rect x="2" y="3" width="20" height="18" rx="2"/><path d="M7 3v18M17 3v18M2 9h5M2 15h5M17 9h5M17 15h5"/>'),
+  skipBack: _i('<path d="M19 20 9 12l10-8v16zM5 19V5"/>'),
+  skipFwd: _i('<path d="m5 4 10 8-10 8V4zM19 5v14"/>'),
+  pip: _i('<rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="8" height="6" rx="1"/>'),
+  maximize: _i('<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>'),
   verified: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="m12 1 2.6 2 3.3-.3.8 3.2 2.9 1.6-1.1 3.1 1.1 3.1-2.9 1.6-.8 3.2-3.3-.3L12 23l-2.6-2-3.3.3-.8-3.2-2.9-1.6 1.1-3.1-1.1-3.1 2.9-1.6.8-3.2 3.3.3z"/><path d="m8 12 3 3 5-6" stroke="#fff" stroke-width="2" fill="none"/></svg>`,
 };

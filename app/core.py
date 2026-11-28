@@ -715,6 +715,146 @@ class Core:
         with open(p, "rb") as f:
             return f"data:{mime};base64," + base64.b64encode(f.read()).decode()
 
+    # ---------- streaming media server (play video/audio without downloading first) ----------
+    def _start_media_server(self):
+        if getattr(self, "_media_port", None):
+            return self._media_port
+        import http.server, queue, re as _re
+        core = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            def log_message(self, *a): pass
+
+            def do_GET(self):
+                m = _re.match(r"^/v/(-?\d+)/(\d+)", self.path)
+                if not m:
+                    self.send_error(404); return
+                chat, mid = int(m.group(1)), int(m.group(2))
+                try:
+                    doc, size, mime = core.run(core._media_doc(chat, mid), 30)
+                except Exception as e:
+                    log(f"stream {chat}/{mid}: {e}"); self.send_error(404); return
+                start, end = 0, size - 1
+                rng = self.headers.get("Range")
+                if rng:
+                    mm = _re.match(r"bytes=(\d*)-(\d*)", rng)
+                    if mm:
+                        if mm.group(1): start = int(mm.group(1))
+                        if mm.group(2): end = min(int(mm.group(2)), size - 1)
+                        elif not mm.group(1): start = max(0, size - int(mm.group(2) or 0))
+                end = min(end, start + 4 * 1024 * 1024 - 1) if rng else end  # serve in 4 MB slices
+                length = end - start + 1
+                self.send_response(206 if rng else 200)
+                self.send_header("Content-Type", mime or "application/octet-stream")
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(length))
+                if rng: self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                q = queue.Queue(maxsize=8); stop = threading.Event()
+
+                async def pump():
+                    try:
+                        aligned = start - (start % 4096); skip = start - aligned; left = length
+                        async for chunk in core.client.iter_download(doc, offset=aligned, request_size=512 * 1024):
+                            if stop.is_set(): break
+                            chunk = bytes(chunk)
+                            if skip: chunk = chunk[skip:]; skip = 0
+                            chunk = chunk[:left]; left -= len(chunk)
+                            while not stop.is_set():
+                                try: q.put(chunk, timeout=0.5); break
+                                except queue.Full: await asyncio.sleep(0.05)
+                            if left <= 0: break
+                    except Exception as e:
+                        log(f"stream pump {chat}/{mid}: {type(e).__name__}: {e}")
+                    finally:
+                        try: q.put(None, timeout=2)
+                        except Exception: pass
+                asyncio.run_coroutine_threadsafe(pump(), core.loop)
+                try:
+                    while True:
+                        c = q.get(timeout=60)
+                        if c is None: break
+                        self.wfile.write(c)
+                except Exception:
+                    pass
+                finally:
+                    stop.set()
+
+        class S(http.server.ThreadingHTTPServer):
+            daemon_threads = True
+        srv = S(("127.0.0.1", 0), H)
+        self._media_port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        log(f"media server on {self._media_port}")
+        return self._media_port
+
+    async def _media_doc(self, chat_id, msg_id):
+        key = (chat_id, msg_id)
+        self._doc_cache = getattr(self, "_doc_cache", {})
+        if key in self._doc_cache: return self._doc_cache[key]
+        e = await self._entity(chat_id)
+        m = await self.client.get_messages(e, ids=msg_id)
+        if not m or not m.document: raise Exception("no document")
+        mime = m.document.mime_type
+        if mime == "video/quicktime": mime = "video/mp4"
+        v = (m.document, m.document.size, mime)
+        self._doc_cache[key] = v
+        return v
+
+    @safe
+    def list_videos(self, chat_id, offset_id=0, limit=60):
+        """Only the playable videos of a chat (TMPlayer-style library), incl. video files sent as documents."""
+        async def go():
+            e = await self._entity(chat_id)
+            out = {}
+            for flt in (types.InputMessagesFilterVideo(), types.InputMessagesFilterDocument()):
+                ms = await self.client.get_messages(e, limit=limit, offset_id=offset_id, filter=flt)
+                for m in ms:
+                    d = m.document
+                    if not d or not (d.mime_type or "").startswith("video/"): continue
+                    if m.gif or m.video_note: continue
+                    dur = 0; w = h = 0
+                    for a in d.attributes:
+                        if isinstance(a, types.DocumentAttributeVideo):
+                            dur = int(a.duration or 0); w, h = a.w, a.h
+                    name = m.file.name or ""
+                    title = name or (m.raw_text or "").strip().split("\n")[0][:80] or f"视频 {m.id}"
+                    out[m.id] = {"id": m.id, "chat": chat_id, "title": title, "name": name, "text": (m.raw_text or "")[:300],
+                                 "date": _dt(m.date), "size": d.size, "duration": dur, "w": w, "h": h, "mime": d.mime_type,
+                                 "thumb": bool(d.thumbs)}
+            vids = sorted(out.values(), key=lambda x: x["id"], reverse=True)
+            return vids
+        return self.run(go(), 60)
+
+    def _watch_path(self):
+        return os.path.join(DATA, "watch.json")
+
+    @safe
+    def get_watch(self):
+        try:
+            with open(self._watch_path(), encoding="utf-8") as f: return json.load(f)
+        except Exception:
+            return {}
+
+    @safe
+    def set_watch(self, key, info):
+        try:
+            with open(self._watch_path(), encoding="utf-8") as f: w = json.load(f)
+        except Exception:
+            w = {}
+        if info is None: w.pop(key, None)
+        else: w[key] = info
+        if len(w) > 500:
+            for k in sorted(w, key=lambda k: w[k].get("ts", 0))[:len(w) - 500]: w.pop(k)
+        with open(self._watch_path(), "w", encoding="utf-8") as f: json.dump(w, f, ensure_ascii=False)
+        return True
+
+    @safe
+    def media_base(self):
+        return f"http://127.0.0.1:{self._start_media_server()}"
+
     @safe
     def download(self, chat_id, msg_id):
         dl = os.path.join(os.path.expanduser("~"), "Downloads", APP)

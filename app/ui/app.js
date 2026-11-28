@@ -102,6 +102,7 @@ async function loadMedia(box) {
     for (let i = 0; i < 3; i++) { r = await API.media(chat, id); if (r && r.ok) break; await new Promise(z => setTimeout(z, 2000 * (i + 1))); }
     url = r && r.ok ? r.data : null; if (r && r.ok) S.media.set(key, url);
   }
+  if (box.querySelector('video')) return;
   if (!url) { box.classList.remove('skeleton'); box.innerHTML = box.dataset.fallback || ''; return; }
   const keep = box.querySelector('.play');
   box.classList.remove('skeleton'); box.style.minHeight = ''; box.innerHTML = `<img src="${url}">`; if (keep) box.appendChild(keep);
@@ -327,7 +328,7 @@ async function openChat(id) {
   const d = S.dialogs.find(x => x.id === id) || (S.globalRes || []).find(x => x.id === id);
   if (!d) return;
   S.cur = d; S.msgs = []; S.noMore = false; S.reply = null; S.editing = null; S.showFiltered = false; S.unseen = 0; S.findQ = '';
-  $('#empty').classList.add('hidden'); $('#feed-view').classList.add('hidden'); $('#chat-view').classList.remove('hidden'); $('#find-bar').classList.add('hidden');
+  $('#empty').classList.add('hidden'); $('#feed-view').classList.add('hidden'); $('#video-view').classList.add('hidden'); $('#chat-view').classList.remove('hidden'); $('#find-bar').classList.add('hidden');
   $('#reply-bar').classList.add('hidden'); $('#info-panel').classList.add('hidden');
   renderHead(); renderDialogs();
   const ro = d.kind === 'channel';
@@ -384,13 +385,14 @@ function msgHTML(m, prev, next) {
   const key = `${chat.id}:${m.id}`;
   if (md) {
     if (md.kind === 'photo' || md.kind === 'gif' || md.kind === 'video' || md.kind === 'round')
-      inner += `<div class="media-box skeleton" data-media="${key}" data-open="${md.kind === 'photo' ? 1 : 0}" data-fallback="${esc(`<div class='muted small' style='padding:20px'>${mediaTag(md)}</div>`)}">${md.kind !== 'photo' ? `<div class="play" data-dl="${m.id}">${ICON.play}</div>` : ''}</div>`;
+      inner += `<div class="media-box skeleton" data-media="${key}" data-open="${md.kind === 'photo' ? 1 : 0}" data-fallback="${esc(`<div class='muted small' style='padding:20px'>${mediaTag(md)}</div>`)}">${md.kind !== 'photo' ? `<div class="play" data-play="${m.id}" data-kind="${md.kind}">${ICON.play}</div>${md.duration ? `<span class="dur">${fmtDur(md.duration)}</span>` : ''}` : ''}</div>`;
     else if (md.kind === 'sticker') inner += md.static ? `<div class="media-box stk skeleton" data-media="${key}" style="background:transparent;min-width:0" data-fallback="<span style='font-size:64px'>${esc(md.emoji)}</span>"></div>` : `<span style="font-size:64px;line-height:1.1">${esc(md.emoji || '🎭')}</span>`;
     else if (['file', 'audio', 'voice'].includes(md.kind)) {
       const ico = md.kind === 'audio' ? ICON.music : md.kind === 'voice' ? ICON.mic : ICON.file;
       const nm = md.kind === 'voice' ? '语音消息' : md.name || '文件';
       const sub = md.kind === 'voice' ? fmtDur(md.duration) : [md.performer, fmtSize(md.size)].filter(Boolean).join(' · ');
-      inner += `<div class="filebox" data-dl="${m.id}"><div class="fb-ico">${ico}</div><div><div class="fb-name">${esc(nm)}</div><div class="fb-sub">${esc(sub)} · 点击下载</div></div></div>`;
+      const playable = md.kind === 'voice' || md.kind === 'audio';
+      inner += `<div class="filebox" ${playable ? `data-aplay="${m.id}"` : `data-dl="${m.id}"`}><div class="fb-ico">${playable ? ICON.play : ico}</div><div><div class="fb-name">${esc(nm)}</div><div class="fb-sub">${esc(sub)} · ${playable ? '点击播放' : '点击下载'}</div></div></div>`;
     } else if (md.kind === 'geo') inner += `<div class="filebox" data-url="https://maps.google.com/?q=${md.lat},${md.long}"><div class="fb-ico">${ICON.map}</div><div><div class="fb-name">位置</div><div class="fb-sub">${md.lat.toFixed(4)}, ${md.long.toFixed(4)}</div></div></div>`;
     else if (md.kind === 'poll') inner += `<div class="filebox"><div class="fb-ico">${ICON.filter}</div><div><div class="fb-name">${esc(md.q)}</div><div class="fb-sub">投票（请在手机上参与）</div></div></div>`;
     else if (md.kind === 'contact') inner += `<div class="filebox"><div class="fb-ico">${ICON.user}</div><div><div class="fb-name">${esc(md.name)}</div><div class="fb-sub">${esc(md.phone)}</div></div></div>`;
@@ -401,7 +403,7 @@ function msgHTML(m, prev, next) {
   const metaBits = [];
   if (m.deleted) metaBits.push('<span class="del-tag">已撤回</span>');
   if (m.edited_count) metaBits.push(`<span class="ed" data-hist="${m.id}">已编辑×${m.edited_count}</span>`); else if (m.edit_date) metaBits.push('已编辑');
-  if (m.views) metaBits.push(`${m.views >= 10000 ? (m.views / 10000).toFixed(1) + '万' : m.views} 次`);
+  if (m.views && !onlyMedia) metaBits.push(`${m.views >= 10000 ? (m.views / 10000).toFixed(1) + '万' : m.views} 次`);
   metaBits.push(hm(new Date(m.date)));
   inner += `<span class="meta">${metaBits.join('')}</span>`;
   if (m.buttons && m.buttons.length) inner += `<div class="kb">${m.buttons.map(r => `<div class="kb-row">${r.map(b => `<button ${b.url ? `data-url="${esc(b.url)}"` : 'disabled'}>${esc(b.text)}</button>`).join('')}</div>`).join('')}</div>`;
@@ -484,7 +486,7 @@ function chooseSendLang(e) {
 let feedItems = [];
 async function openFeed(refresh) {
   S.cur = null; renderDialogs();
-  $('#empty').classList.add('hidden'); $('#chat-view').classList.add('hidden'); $('#info-panel').classList.add('hidden'); $('#feed-view').classList.remove('hidden');
+  $('#empty').classList.add('hidden'); $('#chat-view').classList.add('hidden'); $('#video-view').classList.add('hidden'); $('#info-panel').classList.add('hidden'); $('#feed-view').classList.remove('hidden');
   if (feedItems.length && !refresh) return renderFeed();
   $('#feed-inner').innerHTML = Array(4).fill('<div class="fcard"><div class="skeleton" style="height:14px;width:40%;border-radius:6px"></div><div class="skeleton" style="height:60px;border-radius:8px;margin-top:10px"></div></div>').join('');
   $('#feed-sub').textContent = '正在拉取最近更新的频道…';
@@ -542,6 +544,172 @@ function jumpTo(id) {
   const el = $(`[data-mid="${id}"] .bubble`);
   if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
   else toast('这条消息还没加载', '往上翻一翻再试');
+}
+
+// ---------- inline playback (streams from Telegram through a local server, seekable) ----------
+async function mediaBase() { if (!S.mediaBase) S.mediaBase = await call('media_base'); return S.mediaBase; }
+async function playVideo(btn) {
+  const id = Number(btn.dataset.play), kind = btn.dataset.kind;
+  if (kind === 'gif' || kind === 'round') return playInline(btn);
+  // playlist = the videos loaded in this chat, oldest -> newest
+  const list = S.msgs.filter(m => m.media && m.media.kind === 'video').map(m => ({ id: m.id, chat: S.cur.id, title: m.media.name || (m.text || '').split('\n')[0].slice(0, 80) || '视频 ' + m.id, duration: m.media.duration, size: m.media.size, chatTitle: S.cur.title }));
+  const i = list.findIndex(v => v.id === id);
+  openPlayer(list, i < 0 ? 0 : i);
+}
+async function playInline(btn) {
+  const box = btn.closest('.media-box'), id = btn.dataset.play, kind = btn.dataset.kind;
+  let base; try { base = await mediaBase(); } catch (e) { return toast('播放失败', e.message, 'err'); }
+  box.classList.remove('skeleton'); box.dataset.open = '0';
+  box.innerHTML = `<video src="${base}/v/${S.cur.id}/${id}" ${kind === 'gif' ? 'autoplay loop muted' : 'controls autoplay'} playsinline style="display:block;max-width:100%;max-height:460px;${kind === 'round' ? 'border-radius:50%;width:260px;height:260px;object-fit:cover' : ''}"></video>`;
+}
+
+// ---------- TMPlayer-style player ----------
+const P = { list: [], i: 0, saveT: 0, nextT: 0, watch: null };
+const epNum = t => { const m = /S(\d{1,2})\s*E(\d{1,3})|(\d{1,2})x(\d{2,3})|第\s*(\d{1,4})\s*[集话話]|\bE[Pp]?\s*(\d{1,3})\b/.exec(t || ''); if (!m) return null; if (m[1]) return +m[1] * 1000 + +m[2]; if (m[3]) return +m[3] * 1000 + +m[4]; return +(m[5] || m[6]); };
+const vkey = v => `${v.chat}:${v.id}`;
+async function loadWatch() { if (!P.watch) { try { P.watch = await call('get_watch'); } catch { P.watch = {}; } } return P.watch; }
+function plToast(html, ms = 5000) { const t = $('#pl-toast'); t.innerHTML = html; t.classList.remove('hidden'); clearTimeout(plToast.t); if (ms) plToast.t = setTimeout(() => t.classList.add('hidden'), ms); }
+async function openPlayer(list, i) {
+  if (!list.length) return;
+  P.list = list; await loadWatch();
+  $('#player').classList.remove('hidden');
+  $('#pl-autonext').checked = S.cfg.autonext !== false;
+  playAt(i);
+}
+async function playAt(i) {
+  clearTimeout(P.nextT); $('#pl-toast').classList.add('hidden');
+  if (i < 0 || i >= P.list.length) return;
+  P.i = i; const v = P.list[i], vid = $('#pl-video');
+  let base; try { base = await mediaBase(); } catch (e) { return toast('播放失败', e.message, 'err'); }
+  $('#pl-title').textContent = v.title;
+  $('#pl-sub').textContent = [v.chatTitle, fmtSize(v.size), `${i + 1}/${P.list.length}`].filter(Boolean).join(' · ');
+  $('#pl-prev').disabled = i === 0; $('#pl-next').disabled = i === P.list.length - 1;
+  vid.src = `${base}/v/${v.chat}/${v.id}`;
+  vid.playbackRate = Number($('#pl-speed').value);
+  const w = P.watch[vkey(v)];
+  vid.onloadedmetadata = () => {
+    if (w && !w.done && w.pos > 10 && w.pos < vid.duration - 20) {
+      vid.currentTime = w.pos;
+      plToast(`从 ${fmtDur(Math.floor(w.pos))} 继续播放 <button id="pl-restart">从头开始</button>`, 6000);
+      $('#pl-restart').onclick = () => { vid.currentTime = 0; $('#pl-toast').classList.add('hidden'); };
+    }
+  };
+  vid.onerror = () => plToast(`这个格式浏览器内核播不了（常见于 MKV/HEVC）。<button id="pl-dl2">下载后用本地播放器打开</button>`, 0) || ($('#pl-dl2') && ($('#pl-dl2').onclick = () => download2(v)));
+  vid.play().catch(() => {});
+}
+function saveProgress(done) {
+  const vid = $('#pl-video'), v = P.list[P.i]; if (!v || !vid.duration) return;
+  const info = { pos: done ? vid.duration : vid.currentTime, dur: vid.duration, done: !!done || vid.currentTime > vid.duration - 15, title: v.title, chat: v.chat, chatTitle: v.chatTitle, id: v.id, size: v.size, ts: Date.now() };
+  P.watch[vkey(v)] = info; API.set_watch(vkey(v), info);
+}
+function closePlayer() {
+  saveProgress(false);
+  const vid = $('#pl-video'); vid.pause(); vid.removeAttribute('src'); vid.load();
+  clearTimeout(P.nextT); $('#player').classList.add('hidden');
+  if (document.fullscreenElement) document.exitFullscreen();
+  if (!$('#video-view').classList.contains('hidden')) renderVideos();
+}
+async function download2(v) { toast('开始下载', v.title); const p = await tryCall('download', v.chat, v.id); if (p) toast('下载完成', p.split(/[\\/]/).pop()); }
+function bindPlayer() {
+  const vid = $('#pl-video');
+  vid.addEventListener('timeupdate', () => { if (Date.now() - P.saveT > 5000) { P.saveT = Date.now(); saveProgress(false); } });
+  vid.addEventListener('pause', () => saveProgress(false));
+  vid.addEventListener('progress', () => { try { const b = vid.buffered; if (b.length && vid.duration) $('#pl-buf').textContent = `已缓冲 ${Math.round(b.end(b.length - 1) / vid.duration * 100)}%`; } catch {} });
+  vid.addEventListener('ended', () => {
+    saveProgress(true);
+    if ($('#pl-autonext').checked && P.i < P.list.length - 1) {
+      let n = 5; const tick = () => { plToast(`${n} 秒后播放下一个：${esc(P.list[P.i + 1].title)} <button id="pl-cancel-next">取消</button>`, 0); $('#pl-cancel-next').onclick = () => { clearTimeout(P.nextT); $('#pl-toast').classList.add('hidden'); }; if (n-- <= 0) return playAt(P.i + 1); P.nextT = setTimeout(tick, 1000); };
+      tick();
+    }
+  });
+  $('#pl-close').onclick = closePlayer;
+  $('#pl-prev').onclick = () => { saveProgress(false); playAt(P.i - 1); };
+  $('#pl-next').onclick = () => { saveProgress(false); playAt(P.i + 1); };
+  $('#pl-back10').onclick = () => vid.currentTime = Math.max(0, vid.currentTime - 10);
+  $('#pl-fwd10').onclick = () => vid.currentTime = Math.min(vid.duration || 1e9, vid.currentTime + 10);
+  $('#pl-speed').onchange = e => vid.playbackRate = Number(e.target.value);
+  $('#pl-autonext').onchange = e => { S.cfg.autonext = e.target.checked; API.save_config({ autonext: e.target.checked }); };
+  $('#pl-pip').onclick = () => { if (document.pictureInPictureElement) document.exitPictureInPicture(); else vid.requestPictureInPicture && vid.requestPictureInPicture().catch(e => toast('画中画不可用', e.message, 'err')); };
+  $('#pl-fs').onclick = () => document.fullscreenElement ? document.exitFullscreen() : $('#player').requestFullscreen();
+  $('#pl-dl').onclick = () => download2(P.list[P.i]);
+  document.addEventListener('keydown', e => {
+    if ($('#player').classList.contains('hidden') || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+    const k = e.key.toLowerCase(); let used = true;
+    if (k === ' ') vid.paused ? vid.play() : vid.pause();
+    else if (k === 'arrowleft') vid.currentTime = Math.max(0, vid.currentTime - (e.shiftKey ? 30 : 10));
+    else if (k === 'arrowright') vid.currentTime += e.shiftKey ? 30 : 10;
+    else if (k === 'arrowup') vid.volume = Math.min(1, vid.volume + .1);
+    else if (k === 'arrowdown') vid.volume = Math.max(0, vid.volume - .1);
+    else if (k === 'f') $('#pl-fs').click();
+    else if (k === 'm') vid.muted = !vid.muted;
+    else if (k === 'n') $('#pl-next').click();
+    else if (k === 'p') $('#pl-prev').click();
+    else if (k === '>' || k === '.') { const o = [...$('#pl-speed').options], j = o.findIndex(x => x.selected); if (j < o.length - 1) { $('#pl-speed').selectedIndex = j + 1; vid.playbackRate = +o[j + 1].value; plToast(o[j + 1].text + ' 倍速', 1200); } }
+    else if (k === '<' || k === ',') { const o = [...$('#pl-speed').options], j = o.findIndex(x => x.selected); if (j > 0) { $('#pl-speed').selectedIndex = j - 1; vid.playbackRate = +o[j - 1].value; plToast(o[j - 1].text + ' 倍速', 1200); } }
+    else if (k === 'escape') { if (!document.fullscreenElement) closePlayer(); }
+    else used = false;
+    if (used) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+  // hold the right mouse... no: hold "Z" to play at 2x while pressed (TMPlayer's hold-for-2x)
+  let held = false, prevRate = 1;
+  document.addEventListener('keydown', e => { if ($('#player').classList.contains('hidden') || e.key.toLowerCase() !== 'z' || held) return; held = true; prevRate = vid.playbackRate; vid.playbackRate = 2; plToast('2× 快进中（松开恢复）', 0); });
+  document.addEventListener('keyup', e => { if (e.key.toLowerCase() !== 'z' || !held) return; held = false; vid.playbackRate = prevRate; $('#pl-toast').classList.add('hidden'); });
+}
+
+// ---------- chat video library (poster wall) ----------
+let VV = { chat: null, list: [] };
+async function openVideos() {
+  const d = S.cur; if (!d) return;
+  VV.chat = d; $('#chat-view').classList.add('hidden'); $('#video-view').classList.remove('hidden');
+  $('#vv-title').textContent = d.title + ' · 视频'; $('#vv-sub').textContent = '正在找视频…';
+  $('#vgrid').innerHTML = Array(8).fill('<div class="vtile"><div class="media-box skeleton"></div><div class="vt-info"><div class="skeleton" style="height:12px;border-radius:6px"></div></div></div>').join('');
+  await loadWatch();
+  const r = await tryCall('list_videos', d.id, 0, 80);
+  if (VV.chat !== d) return;
+  VV.list = r || []; renderVideos();
+}
+function sortedVideos() {
+  const l = [...VV.list], mode = $('#vv-sort').value;
+  if (mode === 'old') l.sort((a, b) => a.id - b.id);
+  else if (mode === 'big') l.sort((a, b) => b.size - a.size);
+  else if (mode === 'ep') l.sort((a, b) => (epNum(a.title) ?? 1e9) - (epNum(b.title) ?? 1e9) || a.id - b.id);
+  else l.sort((a, b) => b.id - a.id);
+  return l;
+}
+function resBadge(h) { return h >= 2000 ? '4K' : h >= 1000 ? '1080P' : h >= 700 ? '720P' : h ? h + 'P' : ''; }
+function renderVideos() {
+  const l = sortedVideos(), total = l.reduce((a, v) => a + v.size, 0);
+  $('#vv-sub').textContent = l.length ? `${l.length} 个视频 · ${fmtSize(total)}` : '这个聊天里没有视频';
+  $('#vgrid').innerHTML = l.map((v, i) => {
+    const w = (P.watch || {})[vkey(v)], pct = w && w.dur ? Math.min(100, w.pos / w.dur * 100) : 0;
+    return `<div class="vtile" data-vi="${i}"><div class="media-box skeleton" data-media="${v.chat}:${v.id}">${resBadge(v.h) ? `<span class="vt-badge">${resBadge(v.h)}</span>` : ''}${w && w.done ? '<span class="vt-done">已看完</span>' : ''}${v.duration ? `<span class="vt-dur">${fmtDur(v.duration)}</span>` : ''}${pct && !(w && w.done) ? `<span class="vt-prog" style="width:${pct}%"></span>` : ''}</div>
+      <div class="vt-info"><b>${esc(v.title)}</b><small>${fmtSize(v.size)} · ${dlgTime(v.date)}</small></div></div>`;
+  }).join('') || '<div class="empty"><p class="muted">没有找到视频</p></div>';
+  $$('[data-media]', $('#vgrid')).forEach(b => { const keep = b.innerHTML; b.dataset.keep = keep; S.media.has(b.dataset.media) ? loadMediaKeep(b) : vObs.observe(b); });
+}
+const vObs = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { vObs.unobserve(e.target); loadMediaKeep(e.target); } }), { rootMargin: '300px' });
+async function loadMediaKeep(box) {
+  const key = box.dataset.media; let url = S.media.get(key);
+  if (url === undefined) { const [c, i] = key.split(':').map(Number); const r = await API.media(c, i); url = r && r.ok ? r.data : null; if (r && r.ok) S.media.set(key, url); }
+  box.classList.remove('skeleton');
+  box.innerHTML = (url ? `<img src="${url}">` : `<div class="play" style="position:static">${ICON.play}</div>`) + (box.dataset.keep || '');
+}
+async function showContinue() {
+  const w = await loadWatch();
+  const items = Object.values(w).filter(x => !x.done && x.pos > 10).sort((a, b) => b.ts - a.ts).slice(0, 30);
+  modalSmall(`<h2 style="font-size:17px">继续观看</h2><p class="muted small" style="margin-top:4px">没看完的视频，点一下从上次的位置接着放</p><div class="pick-list" id="cw-list">${items.map((x, i) => `<div class="dl-item" data-cw="${i}" style="cursor:pointer"><div class="fb-ico">${ICON.play}</div><div class="t"><b>${esc(x.title)}</b><small>${esc(x.chatTitle || '')} · 看到 ${fmtDur(Math.floor(x.pos))} / ${fmtDur(Math.floor(x.dur))}</small><div style="height:3px;background:var(--line);border-radius:2px;margin-top:5px"><div style="height:3px;width:${Math.round(x.pos / x.dur * 100)}%;background:var(--danger);border-radius:2px"></div></div></div><button class="icon-btn small" data-cwx="${i}" title="移除">${ICON.x}</button></div>`).join('') || '<p class="muted small" style="padding:20px 0">还没有看了一半的视频</p>'}</div>`);
+  $('#cw-list').onclick = e => {
+    const x = e.target.closest('[data-cwx]'); if (x) { const it = items[x.dataset.cwx]; delete P.watch[`${it.chat}:${it.id}`]; API.set_watch(`${it.chat}:${it.id}`, null); return showContinue(); }
+    const r = e.target.closest('[data-cw]'); if (!r) return; const it = items[r.dataset.cw]; closeModal();
+    openPlayer([{ id: it.id, chat: it.chat, title: it.title, size: it.size, chatTitle: it.chatTitle }], 0);
+  };
+}
+
+async function playAudio(el) {
+  const id = el.dataset.aplay;
+  let base; try { base = await mediaBase(); } catch (e) { return toast('播放失败', e.message, 'err'); }
+  $$('audio.inline').forEach(a => a.pause());
+  el.outerHTML = `<audio class="inline" src="${base}/v/${S.cur.id}/${id}" controls autoplay style="width:280px;margin:4px 0"></audio>`;
 }
 
 // ---------- send ----------
@@ -913,6 +1081,8 @@ function bindStatic() {
     const h = e.target.closest('[data-hist]'); if (h) return showHistory(S.msgs.find(m => m.id === Number(h.dataset.hist)));
     const c = e.target.closest('[data-uncol]'); if (c) { const m = S.msgs.find(x => x.id === Number(c.dataset.uncol)); c.outerHTML = msgHTML(m, null, null); observeAvatars($('#msgs-inner')); $$('[data-media]', $('#msgs-inner')).forEach(b => mObs.observe(b)); return; }
     if (e.target.id === 'toggle-filtered') return;
+    const pl = e.target.closest('[data-play]'); if (pl) return playVideo(pl);
+    const ap = e.target.closest('[data-aplay]'); if (ap) return playAudio(ap);
     const dl = e.target.closest('[data-dl]'); if (dl) return download(Number(dl.dataset.dl));
     const img = e.target.closest('.media-box[data-open="1"] img'); if (img) { $('#viewer-img').src = img.src; $('#viewer').classList.remove('hidden'); }
     const sn = e.target.closest('[data-sender]'); if (sn) { const n = sn.textContent; $('#input').value += '@' + n + ' '; $('#input').focus(); }
@@ -939,6 +1109,11 @@ function bindStatic() {
     const c = e.target.closest('[data-fopen]'); if (c) openFromFeed(c.dataset.fopen);
   };
   $('#btn-downloads').onclick = showDownloads;
+  $('#btn-videos').onclick = openVideos; $('#btn-continue').onclick = showContinue;
+  $('#vv-close').onclick = () => { $('#video-view').classList.add('hidden'); $('#chat-view').classList.remove('hidden'); };
+  $('#vv-refresh').onclick = openVideos; $('#vv-sort').onchange = renderVideos;
+  $('#vgrid').onclick = e => { const t = e.target.closest('[data-vi]'); if (!t) return; const l = sortedVideos().map(v => ({ ...v, chatTitle: VV.chat.title })); openPlayer(l, +t.dataset.vi); };
+  bindPlayer();
   $('#btn-info').onclick = toggleInfo; $('#ch-left').onclick = toggleInfo;
   $('#btn-mute').onclick = () => muteChat(S.cur);
   $('#btn-find').onclick = () => { $('#find-bar').classList.toggle('hidden'); $('#find-input').focus(); };
