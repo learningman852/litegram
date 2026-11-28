@@ -416,7 +416,7 @@ function msgHTML(m, prev, next) {
   const key = `${chat.id}:${m.id}`;
   if (md) {
     if (md.kind === 'photo' || md.kind === 'gif' || md.kind === 'video' || md.kind === 'round')
-      inner += `<div class="media-box skeleton" data-media="${key}" data-open="${md.kind === 'photo' ? 1 : 0}" data-fallback="${esc(`<div class='muted small' style='padding:20px'>${mediaTag(md)}</div>`)}">${md.kind !== 'photo' ? `<div class="play" data-play="${m.id}" data-kind="${md.kind}">${ICON.play}</div>${md.duration ? `<span class="dur">${fmtDur(md.duration)}</span>` : ''}` : ''}</div>`;
+      inner += `<div class="media-box skeleton" data-media="${key}" data-open="${md.kind === 'photo' ? 1 : 0}" data-fallback="${esc(`<div class='muted small' style='padding:20px'>${mediaTag(md)}</div>`)}">${md.kind !== 'photo' ? `<div class="play" data-play="${m.id}" data-kind="${md.kind}">${ICON.play}</div>` : ''}</div>`;
     else if (md.kind === 'sticker') inner += md.static ? `<div class="media-box stk skeleton" data-media="${key}" style="background:transparent;min-width:0" data-fallback="<span style='font-size:64px'>${esc(md.emoji)}</span>"></div>` : `<span style="font-size:64px;line-height:1.1">${esc(md.emoji || '🎭')}</span>`;
     else if (['file', 'audio', 'voice'].includes(md.kind)) {
       const ico = md.kind === 'audio' ? ICON.music : md.kind === 'voice' ? ICON.mic : ICON.file;
@@ -436,7 +436,7 @@ function msgHTML(m, prev, next) {
   if (m.edited_count) metaBits.push(`<span class="ed" data-hist="${m.id}">已编辑×${m.edited_count}</span>`); else if (m.edit_date) metaBits.push('<span>已编辑</span>');
   if (m.views && !onlyMedia) metaBits.push(`<span>${m.views >= 10000 ? (m.views / 10000).toFixed(1) + '万' : m.views} 次</span>`);
   metaBits.push(`<span>${hm(new Date(m.date))}</span>`);
-  inner += `<span class="meta">${metaBits.join('')}</span>`;
+  if (!onlyMedia || m.deleted) inner += `<span class="meta">${metaBits.join('')}</span>`;
   if (m.buttons && m.buttons.length) inner += `<div class="kb">${m.buttons.map(r => `<div class="kb-row">${r.map(b => `<button ${b.url ? `data-url="${esc(b.url)}"` : 'disabled'}>${esc(b.text)}</button>`).join('')}</div>`).join('')}</div>`;
   const av = isGroup && !m.out ? avatarHTML(m.sender_id, m.sender, 'sm') : '';
   const cls = ['bubble', onlyMedia ? 'media-only' : '', md && md.kind === 'sticker' ? 'sticker' : '', m.deleted ? 'deleted' : ''].join(' ');
