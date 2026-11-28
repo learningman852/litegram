@@ -528,14 +528,36 @@ class Core:
             return info
         return self.run(go())
 
+    async def _dl_retry(self, factory, tries=4):
+        """Telethon downloads from other DCs can fail when many run at once; throttle and retry."""
+        from telethon.errors import FloodWaitError
+        if not hasattr(self, "_dl_sem"):
+            self._dl_sem = asyncio.Semaphore(3)
+        last = None
+        for i in range(tries):
+            try:
+                async with self._dl_sem:
+                    return await factory()
+            except FloodWaitError as e:
+                last = e; await asyncio.sleep(min(e.seconds, 30) + 1)
+            except Exception as e:
+                last = e; await asyncio.sleep(1.5 * (i + 1))
+        raise last
+
     @safe
     def avatar(self, peer_id):
         path = os.path.join(DATA, "cache", f"av_{peer_id}.jpg")
         if not os.path.exists(path):
             async def go():
-                e = self.entities.get(peer_id) or await self.client.get_entity(peer_id)
-                return await self.client.download_profile_photo(e, file=path, download_big=False)
-            if not self.run(go()):
+                e = self.entities.get(peer_id)
+                if e is None:
+                    try:
+                        e = await self.client.get_entity(peer_id)
+                    except ValueError:
+                        e = await self.client.get_input_entity(peer_id)
+                    self.entities[peer_id] = e
+                return await self._dl_retry(lambda: self.client.download_profile_photo(e, file=path, download_big=False))
+            if not self.run(go(), 120):
                 return None
         with open(path, "rb") as f:
             return "data:image/jpeg;base64," + base64.b64encode(f.read()).decode()
@@ -552,11 +574,11 @@ class Core:
                 m = await self.client.get_messages(e, ids=msg_id)
                 if not m: return None
                 if m.photo:
-                    return await self.client.download_media(m, file=path + ".jpg", thumb=-1)
+                    return await self._dl_retry(lambda: self.client.download_media(m, file=path + ".jpg", thumb=-1))
                 if m.sticker and m.sticker.mime_type == "image/webp":
-                    return await self.client.download_media(m, file=path + ".webp")
+                    return await self._dl_retry(lambda: self.client.download_media(m, file=path + ".webp"))
                 if m.document and m.document.thumbs:  # video / gif / file preview
-                    return await self.client.download_media(m, file=path + ".jpg", thumb=-1)
+                    return await self._dl_retry(lambda: self.client.download_media(m, file=path + ".jpg", thumb=-1))
                 return None
             p = self.run(go(), 120)
             if not p: return None

@@ -66,7 +66,7 @@ const BUILTIN = [['all', '全部'], ['unread', '未读'], ['user', '私聊'], ['
 let FOLDERS = BUILTIN;
 
 // ---------- avatars & media (lazy) ----------
-const avQueue = []; let avBusy = 0;
+const avQueue = []; const avFails = new Map(); let avBusy = 0;
 function avatarHTML(id, title, size = '', hasPhoto = true, online = false) {
   const cached = S.avatars.get(id);
   const bg = cached ? `background-image:url(${cached})` : `background:${grad(id)}`;
@@ -81,7 +81,8 @@ async function pumpAv() {
   while (avBusy < 4 && avQueue.length) {
     const id = avQueue.shift(); if (S.avatars.has(id)) continue; avBusy++;
     API.avatar(Number(id)).then(r => {
-      S.avatars.set(id, r && r.ok ? r.data : null);
+      if (!r || !r.ok) { const n = (avFails.get(id) || 0) + 1; avFails.set(id, n); if (n < 4) setTimeout(() => { if (!S.avatars.has(id)) { avQueue.push(id); pumpAv(); } }, 4000 * n); return; }
+      S.avatars.set(id, r.data);
       if (r && r.ok && r.data) $$(`[data-av="${id}"]`).forEach(el => { el.style.background = ''; el.style.backgroundImage = `url(${r.data})`; el.style.backgroundSize = 'cover'; el.firstChild && el.firstChild.nodeType === 3 && el.firstChild.remove(); });
     }).finally(() => { avBusy--; pumpAv(); });
   }
@@ -93,7 +94,11 @@ const mObs = new IntersectionObserver(es => es.forEach(e => {
 async function loadMedia(box) {
   const key = box.dataset.media; const [chat, id] = key.split(':').map(Number);
   let url = S.media.get(key);
-  if (url === undefined) { const r = await API.media(chat, id); url = r && r.ok ? r.data : null; S.media.set(key, url); }
+  if (url === undefined) {
+    let r;
+    for (let i = 0; i < 3; i++) { r = await API.media(chat, id); if (r && r.ok) break; await new Promise(z => setTimeout(z, 2000 * (i + 1))); }
+    url = r && r.ok ? r.data : null; if (r && r.ok) S.media.set(key, url);
+  }
   if (!url) { box.classList.remove('skeleton'); box.innerHTML = box.dataset.fallback || ''; return; }
   const keep = box.querySelector('.play');
   box.classList.remove('skeleton'); box.style.minHeight = ''; box.innerHTML = `<img src="${url}">`; if (keep) box.appendChild(keep);
