@@ -713,7 +713,11 @@ async function loadPrivacy() {
   const p = await tryCall('get_privacy'); const box = $('#priv-box'); if (!p || !box) return;
   box.innerHTML = `<div class="opt"><div class="ot"><b>陌生人私信自动归档并静音</b><small>非联系人第一次私聊你时，直接进归档、不弹通知</small></div><input type="checkbox" class="switch" id="pv-arch" ${p.archive_strangers ? 'checked' : ''}></div>` +
     PRIV_ROWS.map(([k, t, d, vals]) => `<div class="opt"><div class="ot"><b>${t}</b>${d ? `<small>${d}</small>` : ''}</div><select data-pv="${k}" style="width:auto">${vals.map(v => `<option value="${v}" ${p[k] === v ? 'selected' : ''}>${PRIV_NAME[v]}</option>`).join('')}</select></div>`).join('');
-  $('#pv-arch').onchange = async e => { if (await tryCall('set_privacy', 'archive_strangers', e.target.checked)) toast('已保存', '陌生人私信' + (e.target.checked ? '会自动归档' : '正常显示')); };
+  $('#pv-arch').onchange = async e => {
+    const r = await API.set_privacy('archive_strangers', e.target.checked);
+    if (r && r.ok) return toast('已保存', '陌生人私信' + (e.target.checked ? '会自动归档' : '正常显示'));
+    e.target.checked = !e.target.checked; toast('开不了这个', r ? r.error.replace(/^\w+: /, '') : '', 'err');
+  };
   $$('[data-pv]', box).forEach(sel => sel.onchange = async () => { if (await tryCall('set_privacy', sel.dataset.pv, sel.value)) toast('已保存', PRIV_ROWS.find(r => r[0] === sel.dataset.pv)[1] + '：' + PRIV_NAME[sel.value]); });
 }
 function readSet() {

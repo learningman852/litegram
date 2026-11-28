@@ -944,7 +944,12 @@ class Core:
             if key == "archive_strangers":
                 g = await self.client(functions.account.GetGlobalPrivacySettingsRequest())
                 g.archive_and_mute_new_noncontact_peers = bool(value)
-                await self.client(functions.account.SetGlobalPrivacySettingsRequest(settings=g))
+                try:
+                    await self.client(functions.account.SetGlobalPrivacySettingsRequest(settings=g))
+                except Exception as e:
+                    if "AUTOARCHIVE_NOT_AVAILABLE" in str(e) or type(e).__name__ == "AutoarchiveNotAvailableError":
+                        raise Exception("Telegram 暂时没给你的账号开放这个功能（一般只对 Premium 会员，或经常收到陌生人消息的账号开放）")
+                    raise
                 return True
             rule = {"everybody": types.InputPrivacyValueAllowAll(), "contacts": types.InputPrivacyValueAllowContacts(),
                     "nobody": types.InputPrivacyValueDisallowAll()}[value]
