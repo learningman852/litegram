@@ -642,7 +642,15 @@ function closePlayer() {
 }
 async function download2(v) { toast('开始下载', v.title); const p = await tryCall('download', v.chat, v.id); if (p) toast('下载完成', p.split(/[\\/]/).pop()); }
 function bindPlayer() {
-  const vid = $('#pl-video');
+  const vid = $('#pl-video'), pl = $('#player');
+  // auto-hide controls after 2.5s of no mouse movement while playing
+  let idleT; const wake = () => { pl.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => { if (!vid.paused) pl.classList.add('idle'); }, 2500); };
+  pl.addEventListener('mousemove', wake); vid.addEventListener('play', wake); vid.addEventListener('pause', () => { pl.classList.remove('idle'); clearTimeout(idleT); });
+  // click the blurred area around the video to close (like a lightbox)
+  $('#pl-stage').addEventListener('click', e => { if (e.target.id === 'pl-stage' || e.target.id === 'pl-glow') closePlayer(); });
+  // ambient glow: sample the poster/frame colour
+  const glow = () => { try { const c = document.createElement('canvas'); c.width = c.height = 8; const x = c.getContext('2d'); x.drawImage(vid, 0, 0, 8, 8); const d = x.getImageData(0, 0, 8, 8).data; let r = 0, g = 0, b = 0; for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; } const n = d.length / 4; $('#pl-glow').style.background = `rgb(${r / n | 0},${g / n | 0},${b / n | 0})`; } catch {} };
+  vid.addEventListener('loadeddata', glow); setInterval(() => { if (!pl.classList.contains('hidden') && !vid.paused) glow(); }, 3000);
   vid.addEventListener('timeupdate', () => { if (Date.now() - P.saveT > 5000) { P.saveT = Date.now(); saveProgress(false); } });
   vid.addEventListener('pause', () => saveProgress(false));
   vid.addEventListener('progress', () => { try { const b = vid.buffered; if (b.length && vid.duration) $('#pl-buf').textContent = `已缓冲 ${Math.round(b.end(b.length - 1) / vid.duration * 100)}%`; } catch {} });

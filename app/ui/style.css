@@ -304,3 +304,22 @@ body.rail-mode .fold-rail{display:flex} body.rail-mode .folders{display:none}
 .ip-cell svg{width:20px;height:20px}
 
 .media-box:has([data-play]){cursor:pointer}
+
+/* ---- player v2: translucent lightbox, floating glass controls ---- */
+.player{background:rgba(8,10,16,.55);backdrop-filter:blur(28px) saturate(1.3);-webkit-backdrop-filter:blur(28px) saturate(1.3);animation:fadein .18s ease}
+.player .pl-stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:64px 28px 86px;position:relative}
+.player .pl-glow{position:absolute;inset:12%;filter:blur(80px) saturate(1.6);opacity:.55;pointer-events:none;border-radius:40px}
+.player video{flex:none;width:auto;height:auto;max-width:100%;max-height:100%;border-radius:14px;box-shadow:0 30px 90px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.06);background:transparent;position:relative}
+.player:fullscreen .pl-stage{padding:0} .player:fullscreen video{border-radius:0;box-shadow:none}
+.pl-top{position:absolute;left:0;right:0;top:0;z-index:2;background:linear-gradient(rgba(0,0,0,.45),transparent);padding:12px 16px;transition:opacity .25s}
+.pl-bar{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);z-index:2;background:rgba(20,22,30,.55);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:8px 10px;box-shadow:0 10px 40px rgba(0,0,0,.4);transition:opacity .25s,transform .25s;max-width:calc(100% - 32px)}
+.pl-btn{background:rgba(255,255,255,.08);border-radius:11px}
+.pl-btn:hover{background:rgba(255,255,255,.18)}
+.pl-btn:disabled{opacity:.35;cursor:default}
+.pl-spacer{flex:0 0 14px}
+.pl-sel{background:rgba(255,255,255,.08)!important;border:1px solid rgba(255,255,255,.12)!important;border-radius:11px!important}
+.pl-sel option{background:#1b1e27}
+.player.idle .pl-top,.player.idle .pl-bar{opacity:0;pointer-events:none}
+.player.idle .pl-bar{transform:translateX(-50%) translateY(10px)}
+.player.idle{cursor:none}
+.pl-toast{bottom:96px;background:rgba(20,22,30,.7);backdrop-filter:blur(14px);border-color:rgba(255,255,255,.1)}
