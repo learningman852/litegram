@@ -294,3 +294,6 @@ body.rail-mode .fold-rail{display:flex} body.rail-mode .folders{display:none}
 .pl-auto{flex-direction:row;align-items:center;gap:8px;color:#ccc;font-size:12.5px;font-weight:500;margin-right:6px}
 .pl-toast{position:absolute;left:50%;bottom:90px;transform:translateX(-50%);background:#000c;color:#fff;padding:10px 16px;border-radius:12px;font-size:13.5px;display:flex;gap:12px;align-items:center;border:1px solid #333}
 .pl-toast button{border:0;background:var(--accent);color:#fff;border-radius:8px;padding:5px 10px;cursor:pointer;font-weight:600}
+
+.rd-chip{padding:5px 10px;gap:6px;flex-direction:row;font-weight:500;color:var(--text)}
+.rd-chip input{accent-color:var(--accent)}

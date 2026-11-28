@@ -356,7 +356,7 @@ function compiledRules() {
   const f = S.cfg.filters, key = JSON.stringify(f.rules);
   if (key !== _rxKey) {
     _rxKey = key;
-    _rx = f.rules.filter(r => r.pattern).map(r => { try { return { re: r.regex ? new RegExp(r.pattern, 'i') : null, p: r.pattern.toLowerCase(), action: r.action, raw: r.pattern }; } catch { return null; } }).filter(Boolean);
+    _rx = f.rules.filter(r => r.pattern).map(r => { try { return { re: r.regex ? new RegExp(r.pattern, 'i') : null, p: r.pattern.toLowerCase(), action: r.action, raw: r.pattern, chat: r.chat || null }; } catch { return null; } }).filter(Boolean);
   }
   return _rx;
 }
@@ -366,7 +366,8 @@ function filterOf(m, kind) {
   if ((kind || (S.cur && S.cur.kind)) === 'user') return null;
   const hay = (m.text || '') + ' ' + (m.media && m.media.title ? m.media.title + ' ' + (m.media.desc || '') : '') + ' ' + (m.buttons || []).flat().map(b => b.text).join(' ');
   const low = hay.toLowerCase();
-  for (const r of compiledRules()) if (r.re ? r.re.test(hay) : low.includes(r.p)) return { action: r.action, why: r.raw };
+  const cid = m.chat || (S.cur && S.cur.id);
+  for (const r of compiledRules()) { if (r.chat && r.chat !== cid) continue; if (r.re ? r.re.test(hay) : low.includes(r.p)) return { action: r.action, why: r.raw }; }
   return null;
 }
 
@@ -759,7 +760,7 @@ function msgCtx(e, m) {
   if (m.media && ['file', 'audio', 'voice', 'video', 'photo', 'gif', 'round'].includes(m.media.kind)) items.push({ icon: 'download', label: '下载到本地', fn: () => download(m.id) });
   if (m.out && !m.media && !m.deleted) items.push({ icon: 'edit', label: '编辑', fn: () => setReply(m, true) });
   items.push('-');
-  if (sel) items.push({ icon: 'filter', label: `把「${sel.slice(0, 10)}」加入过滤词`, fn: () => addRule(sel) });
+  items.push({ icon: 'filter', label: sel ? `把「${sel.slice(0, 10)}」加入屏蔽词` : '添加屏蔽词…', fn: () => ruleDialog(m, sel) });
   if (!m.out && m.sender_id && S.cur.kind === 'group') items.push({ icon: 'ban', label: `屏蔽 ${m.sender || '此人'} 的消息`, fn: () => blockSender(m.sender_id, m.sender) });
   items.push({ icon: 'hash', label: `复制消息 ID（${m.id}）`, fn: () => navigator.clipboard.writeText(String(m.id)) });
   if (m.sender_id) items.push({ icon: 'user', label: `复制发送者 ID`, fn: () => navigator.clipboard.writeText(String(m.sender_id)) });
@@ -785,6 +786,46 @@ function forwardPicker(m) {
   const draw = () => { const q = $('#fp-q').value.toLowerCase(); $('#fp-list').innerHTML = list.filter(d => d.title.toLowerCase().includes(q)).map(dialogHTML).join(''); observeAvatars($('#fp-list')); };
   draw(); $('#fp-q').oninput = draw; $('#fp-q').focus();
   $('#fp-list').onclick = async e => { const d = e.target.closest('.dlg'); if (!d) return; closeModal(); if (await tryCall('forward', S.cur.id, [m.id], Number(d.dataset.id), $('#fp-hide')?.checked)) toast('已转发'); };
+}
+// Pick block words from a message: selection, links, @names, #tags, 【…】 phrases, first line
+function ruleCandidates(m, sel) {
+  const t = (m.text || '') + ' ' + ((m.buttons || []).flat().map(b => b.text + ' ' + (b.url || '')).join(' '));
+  const c = [];
+  const add = x => { x = (x || '').trim(); if (x && x.length >= 2 && x.length <= 40 && !c.includes(x)) c.push(x); };
+  if (sel) add(sel);
+  (t.match(/t\.me\/[\w+/-]+/gi) || []).forEach(add);
+  (t.match(/@[a-zA-Z][\w]{3,31}/g) || []).forEach(add);
+  (t.match(/#[\p{L}\w]+/gu) || []).forEach(add);
+  (t.match(/【([^】]{2,20})】/g) || []).forEach(x => add(x.slice(1, -1)));
+  (t.match(/https?:\/\/([^\s/]+)/g) || []).forEach(x => add(x.replace(/^https?:\/\//, '')));
+  add((m.text || '').split('\n').map(x => x.trim()).find(Boolean)?.slice(0, 20));
+  if (m.fwd) add(m.fwd);
+  return c.slice(0, 12);
+}
+function ruleDialog(m, sel) {
+  const cands = ruleCandidates(m, sel);
+  modalSmall(`<h2 style="font-size:17px">添加屏蔽词</h2><p class="muted small" style="margin-top:4px">勾选或自己输入，消息里只要出现就会被屏蔽</p>
+    <div id="rd-cands" style="margin-top:12px">${cands.map((x, i) => `<label class="chip rd-chip" style="cursor:pointer"><input type="checkbox" data-rc="${i}" ${i === 0 && sel ? 'checked' : ''}> ${esc(x)}</label>`).join('') || '<span class="muted small">没找到明显的关键词，直接在下面输入</span>'}</div>
+    <label style="margin-top:12px">自定义（多个用空格或逗号隔开）<input id="rd-custom" placeholder="例如：广告 推广 t.me/xxx"></label>
+    <div class="row2" style="grid-template-columns:1fr 1fr;margin:12px 0 0">
+      <label>处理方式<select id="rd-action"><option value="hide">直接隐藏</option><option value="collapse">折叠成一行</option></select></label>
+      <label>生效范围<select id="rd-scope"><option value="all">所有群和频道</option><option value="chat">只在「${esc(S.cur.title.slice(0, 10))}」</option></select></label>
+    </div>
+    ${m.sender_id && !m.out && S.cur.kind === 'group' ? `<label class="switch-line" style="margin-top:12px;font-size:13px"><span>同时屏蔽发送者「${esc(m.sender || '')}」</span><input type="checkbox" id="rd-sender" class="switch"></label>` : ''}
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px"><button class="btn ghost" onclick="closeModal()">取消</button><button class="btn primary" id="rd-ok">屏蔽</button></div>`);
+  $('#rd-ok').onclick = async () => {
+    const picked = $$('[data-rc]').filter(x => x.checked).map(x => cands[+x.dataset.rc]);
+    const custom = $('#rd-custom').value.split(/[\s,，、]+/).map(x => x.trim()).filter(Boolean);
+    const words = [...new Set([...picked, ...custom])];
+    const blockSender = $('#rd-sender')?.checked;
+    if (!words.length && !blockSender) return toast('还没选屏蔽词');
+    const action = $('#rd-action').value, chat = $('#rd-scope').value === 'chat' ? S.cur.id : null;
+    for (const w of words) if (!S.cfg.filters.rules.some(r => r.pattern === w && (r.chat || null) === chat)) S.cfg.filters.rules.push({ pattern: w, regex: false, action, ...(chat ? { chat, chat_title: S.cur.title } : {}) });
+    if (blockSender && !S.cfg.filters.blocked_senders.some(b => b.id === m.sender_id)) S.cfg.filters.blocked_senders.push({ id: m.sender_id, name: m.sender });
+    S.cfg.filters.enabled = true;
+    await tryCall('save_config', { filters: S.cfg.filters }); closeModal(); renderMsgs();
+    toast('已屏蔽', words.join('、') + (blockSender ? (words.length ? '，' : '') + '以及 ' + m.sender : ''));
+  };
 }
 async function addRule(p) { S.cfg.filters.rules.push({ pattern: p, regex: false, action: 'collapse' }); await call('save_config', { filters: S.cfg.filters }); renderMsgs(); toast('已加入过滤词', p); }
 async function blockSender(id, name) {
@@ -832,7 +873,7 @@ function drawSet() {
   if (setTab === 'filter') {
     h = `<h2>消息过滤</h2><p class="desc">频道里的「广告」赞助消息永远不会出现（客户端根本不请求）。这里再按关键词或正则屏蔽群聊/频道里的消息：<b>隐藏</b>直接看不见，<b>折叠</b>留一行可点开。私聊不过滤。右键选中文字也能一键加词。</p>
     <div class="card">${opt('s-f-on', '启用关键词过滤', '关掉后所有消息照常显示', f.enabled)}${opt('s-f-blk', '隐藏已屏蔽的人', '被你屏蔽的人在群里发的消息完全不显示', f.hide_blocked)}</div>
-    <div class="card" id="rules">${f.rules.map((r, i) => `<div class="rule"><input type="text" class="pat" data-r="${i}" value="${esc(r.pattern)}" placeholder="关键词"><label class="rx"><input type="checkbox" data-rx="${i}" ${r.regex ? 'checked' : ''}>正则</label><select data-ra="${i}"><option value="collapse" ${r.action === 'collapse' ? 'selected' : ''}>折叠</option><option value="hide" ${r.action === 'hide' ? 'selected' : ''}>隐藏</option></select><button class="icon-btn small" data-rd="${i}">${ICON.trash}</button></div>`).join('') || '<p class="muted small" style="padding:12px 0">还没有过滤词</p>'}</div>
+    <div class="card" id="rules">${f.rules.map((r, i) => `<div class="rule"><input type="text" class="pat" data-r="${i}" value="${esc(r.pattern)}" placeholder="关键词"><label class="rx"><input type="checkbox" data-rx="${i}" ${r.regex ? 'checked' : ''}>正则</label><select data-ra="${i}"><option value="collapse" ${r.action === 'collapse' ? 'selected' : ''}>折叠</option><option value="hide" ${r.action === 'hide' ? 'selected' : ''}>隐藏</option></select>${r.chat ? `<span class="chip" style="margin:0;font-size:11.5px" title="只在这个聊天生效">${esc((r.chat_title || '某聊天').slice(0, 8))}</span>` : ''}<button class="icon-btn small" data-rd="${i}">${ICON.trash}</button></div>`).join('') || '<p class="muted small" style="padding:12px 0">还没有过滤词</p>'}</div>
     <button class="btn small" id="add-rule">${'＋'} 添加过滤词</button>
     <h2 style="margin-top:24px;font-size:15px">已屏蔽的人</h2><p class="desc" style="margin-bottom:8px">在群里右键某人的消息 →「屏蔽」即可加入。</p>
     <div>${f.blocked_senders.map((x, i) => `<span class="chip">${esc(x.name || x.id)}<button data-ub="${i}">${ICON.x}</button></span>`).join('') || '<span class="muted small">无</span>'}</div>`;
