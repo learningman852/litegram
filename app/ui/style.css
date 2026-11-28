@@ -430,3 +430,9 @@ body.cmt-open .cmt-comp textarea{background:var(--panel);box-shadow:var(--shadow
 #paste-cap{border:1px solid var(--line);background:var(--panel-2);border-radius:12px;padding:9px 12px;resize:none;outline:none;color:var(--text);font-size:14px}
 #chat.drop-on::after{content:"松开发送到这个聊天";position:absolute;inset:12px;border:2px dashed var(--accent);border-radius:18px;background:color-mix(in srgb,var(--accent) 10%,transparent);display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:600;color:var(--accent);pointer-events:none;z-index:30}
 #chat{position:relative}
+
+.learn-list{margin-top:8px;max-height:220px;overflow:auto;display:flex;flex-direction:column;gap:4px}
+.learn-row{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:8px;font-size:12.5px} .learn-row:hover{background:var(--hover)}
+.learn-row .lt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+.learn-row .tag{font-size:11px;padding:1px 7px;border-radius:6px;font-weight:600;flex:none}
+.learn-row .tag.bad{background:color-mix(in srgb,var(--danger) 15%,transparent);color:var(--danger)} .learn-row .tag.good{background:color-mix(in srgb,#22c55e 15%,transparent);color:#16a34a}

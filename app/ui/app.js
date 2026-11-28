@@ -181,6 +181,7 @@ async function enterMain() {
   $('#dlg-list').innerHTML = Array(9).fill('<div class="dlg"><div class="avatar skeleton"></div><div class="d-body"><div class="skeleton" style="height:12px;width:60%;border-radius:6px"></div><div class="skeleton" style="height:10px;width:85%;border-radius:6px;margin-top:8px"></div></div></div>').join('');
   await loadDialogs();
   if (S.cfg.screen_privacy) API.set_screen_privacy(true);
+  loadLearn().then(() => { if (LEARN.ads.length && S.cur) renderMsgs(); });
   setTimeout(async () => { const r = await API.pending_link(); if (r && r.ok && r.data) handleLink(r.data); }, 1500);
   if (S.cfg.auto_update !== false) { setTimeout(autoUpdate, 6000); setInterval(autoUpdate, 6 * 3600 * 1000); }
 }
@@ -409,6 +410,9 @@ function filterOf(m, kind) {
   const v = cid != null ? AI.res.get(`${cid}:${m.id}`) : undefined;
   if (v === 'ad') return { action: ai.action || 'collapse', why: '你标记的广告', ai: true };
   if (v === 'ok') return null;
+  const lv = learnedVerdict(m, cid);
+  if (lv === 'ad') return { action: ai.action || 'collapse', why: '和你标记的广告相似', ai: true };
+  if (lv === 'ok') return null;
   if (ai.enabled && cid != null && !isChan && v === true) return { action: ai.action || 'collapse', why: 'AI 判定为广告', ai: true };
   return null;
 }
@@ -522,6 +526,31 @@ async function aiQueue(chat, title, msgs) {
   try { const c = await call('ai_cached', chat, items.map(x => x.id)); let hit = false; for (const [k, v] of Object.entries(c)) { AI.res.set(`${chat}:${k}`, v); if (v) hit = true; } if (hit) aiRerender(chat); const rest = items.filter(x => !(String(x.id) in c)); if (!rest.length) return; AI.q.push({ chat, title, items: rest.slice(-60) }); } catch { return; }
   aiPump();
 }
+// ---------- learning from your marks: similar messages get marked automatically (works offline, also in channels) ----------
+const LEARN = { ads: [], oks: [], cache: new Map() };
+const normTxt = t => (t || '').toLowerCase().replace(/https?:\/\/\S+/g, u => ' ' + u.replace(/[?#].*$/, '') + ' ').replace(/[\d０-９]+/g, '0').replace(/[\s\p{P}\p{S}]+/gu, ' ').trim();
+const grams = t => { const s = normTxt(t).replace(/ /g, ''); const g = new Set(); for (let i = 0; i < s.length - 1; i++) g.add(s.slice(i, i + 2)); return g; };
+const handles = t => new Set(((t || '').toLowerCase().match(/(@[a-z0-9_]{4,}|t\.me\/[a-z0-9_+/]{4,}|https?:\/\/[^\s/]+)/g) || []).filter(h => !/t\.me\/(c|s)\b/.test(h)));
+const jacc = (a, b) => { if (!a.size || !b.size) return 0; let n = 0; const [x, y] = a.size < b.size ? [a, b] : [b, a]; for (const g of x) if (y.has(g)) n++; return n / (a.size + b.size - n); };
+async function loadLearn() {
+  const r = await API.ai_examples(); if (!r || !r.ok) return;
+  LEARN.ads = r.data.ads.map(e => ({ t: e.t, g: grams(e.t), h: handles(e.t) }));
+  LEARN.oks = r.data.oks.map(e => ({ t: e.t, g: grams(e.t), h: handles(e.t) }));
+  LEARN.cache.clear();
+}
+function learnedVerdict(m, cid) {
+  if (!LEARN.ads.length) return null;
+  const text = [m.text || '', (m.buttons || []).flat().map(b => (b.text || '') + ' ' + (b.url || '')).join(' ')].join(' ').trim();
+  if (text.length < 8) return null;
+  const key = `${cid}:${m.id}`; if (LEARN.cache.has(key)) return LEARN.cache.get(key);
+  const g = grams(text), h = handles(text);
+  let ad = 0, ok = 0;
+  for (const e of LEARN.ads) { let sc = jacc(g, e.g); if (sc >= 0.2) for (const x of h) if (e.h.has(x) && !/^https?:\/\/(t\.me|telegram\.me|www\.)?$/.test(x)) sc = Math.max(sc, 0.9); if (sc > ad) ad = sc; }
+  for (const e of LEARN.oks) { const sc = jacc(g, e.g); if (sc > ok) ok = sc; }
+  const th = (S.cfg.ai || {}).learn_threshold || 0.45;
+  const v = ad >= th && ad > ok ? 'ad' : (ok >= th && ok >= ad ? 'ok' : null);
+  LEARN.cache.set(key, v); return v;
+}
 async function aiLoadMarks(chat, msgs) {
   const ids = msgs.filter(m => !AI.res.has(`${chat}:${m.id}`) && !AI.asked.has(`m${chat}:${m.id}`)).map(m => m.id); if (!ids.length) return;
   ids.forEach(i => AI.asked.add(`m${chat}:${i}`));
@@ -547,8 +576,10 @@ function aiRerender(chat) { clearTimeout(_aiRT); _aiRT = setTimeout(() => { if (
 async function aiMark(m, isAd) {
   const chat = m.chat || S.cur.id;
   const ids = m.album ? m.album.map(x => x.id) : (m.grouped ? S.msgs.filter(x => x.grouped === m.grouped).map(x => x.id) : [m.id]);
-  for (const id of ids) { AI.res.set(`${chat}:${id}`, isAd ? 'ad' : 'ok'); await tryCall('ai_mark', chat, id, isAd); }
-  toast(isAd ? '已标为广告' : '已标为不是广告', isAd ? '这条已折叠，可在设置里改成直接隐藏' : '以后这条不再判断'); renderMsgs();
+  const text = m.text || (m.album || []).map(x => x.text).find(Boolean) || '';
+  for (const [i, id] of ids.entries()) { AI.res.set(`${chat}:${id}`, isAd ? 'ad' : 'ok'); await tryCall('ai_mark', chat, id, isAd, i === 0 ? text : ''); }
+  await loadLearn();
+  toast(isAd ? '已标为广告' : '已标为不是广告', isAd ? (text.length >= 8 ? '已记住，以后类似的消息会自动折叠' : '这条已折叠') : '以后类似的不会再被当成广告'); renderMsgs();
 }
 const AI_PRESETS = { jev: ['https://api.typesafe.ai/v1/systemone', 'jev-latest', true], deepseek: ['https://api.deepseek.com', 'deepseek-chat', false], openai: ['https://api.openai.com/v1', 'gpt-4o-mini', true], custom: ['', '', false] };
 
@@ -1228,7 +1259,9 @@ function drawSet() {
       <label class="switch-line" style="font-size:13px"><span>请求走上面「网络」里的代理</span><input type="checkbox" id="s-ai-px" class="switch" ${a.use_proxy ? 'checked' : ''}></label>
       <div><button class="btn small" id="s-ai-test">测试连接</button> <span class="muted small" id="s-ai-msg"></span></div>
     </div>
-    <p class="muted small">判错了可以右键消息 →「AI 判断错了，不是广告」。</p>`;
+    <div class="card" style="padding:14px"><b style="font-size:14px">从你的标记里学习</b><p class="muted small" style="margin-top:3px">右键「标为广告」的消息会被记住：以后和它相似的消息（文字相近，或带同一个 @账号、链接）自动折叠，不用 AI 也生效，频道里也管用；开了 AI 时这些例子也会一起发给模型参考。标成「不是广告」的同理。</p>
+      <div id="learn-list" class="learn-list"></div></div>
+    <p class="muted small">判错了可以右键消息 →「不是广告（取消标记）」。</p>`;
   } else if (setTab === 'ghost') {
     h = `<h2>幽灵模式</h2><p class="desc">看消息不留痕迹。注意：发消息、回复等主动操作仍会让你上线，这是服务器端限制。Telegram 条款不鼓励这类功能，自用即可。</p>
     <div class="card">${opt('s-g-read', '不发送已读回执', '打开聊天后对方仍显示未读，可在聊天信息里手动标已读', g.no_read)}${opt('s-g-type', '不发送「正在输入」', '打字时对方看不到输入状态', g.no_typing)}${opt('s-g-off', '保持离线', '每 20 秒向服务器报告离线，别人看你一直是“最近上线”', g.offline)}</div>`;
@@ -1268,6 +1301,9 @@ function drawSet() {
   quick('s-auto-upd', 'auto_update'); quick('s-tray', 'close_to_tray'); quick('s-auto-ins', 'auto_install'); quick('s-feed-muted', 'feed_include_muted');
   if (setTab === 'privacy') loadPrivacy();
   if (setTab === 'ai') {
+    const renderLearn = () => { const box = $('#learn-list'); if (!box) return; const all = [...LEARN.ads.map(e => [e, 1]), ...LEARN.oks.map(e => [e, 0])]; box.innerHTML = all.length ? all.reverse().slice(0, 60).map(([e, ad]) => `<div class="learn-row"><span class="tag ${ad ? 'bad' : 'good'}">${ad ? '广告' : '不是'}</span><span class="lt">${esc(e.t.slice(0, 90))}</span><button class="icon-btn small" data-forget="${esc(e.t)}" title="忘掉这条">${ICON.x}</button></div>`).join('') : '<p class="muted small" style="margin-top:8px">还没有标记过</p>'; };
+    renderLearn();
+    $('#learn-list').onclick = async e => { const b = e.target.closest('[data-forget]'); if (!b) return; await tryCall('ai_forget_example', b.dataset.forget); await loadLearn(); renderLearn(); };
     $('#s-ai-prov').onchange = e => { const p = AI_PRESETS[e.target.value]; if (p[0]) { $('#s-ai-url').value = p[0]; $('#s-ai-model').value = p[1]; $('#s-ai-px').checked = p[2]; } };
     $('#s-ai-test').onclick = async () => {
       readSet(); const msg = $('#s-ai-msg'); msg.textContent = '测试中…';

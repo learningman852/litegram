@@ -1597,6 +1597,13 @@ class Core:
                  "赞助商推广、带邀请码的拉新、与上下文无关的营销。正常聊天、新闻、正常分享链接、频道自己的正常内容不算广告。"
                  "只输出 JSON：{\"ads\":[广告消息的 id 列表]}，不要输出其他内容。")
 
+    def _ai_shots(self):
+        ex = self._ai_examples()
+        out = ""
+        if ex["ads"]: out += "\n\n用户亲手标记过的广告（和这些相似的也算广告）：\n" + "\n".join("- " + e["t"][:200].replace("\n", " ") for e in ex["ads"][-15:])
+        if ex["oks"]: out += "\n\n用户标记过「不是广告」的（类似的不要判成广告）：\n" + "\n".join("- " + e["t"][:200].replace("\n", " ") for e in ex["oks"][-10:])
+        return out
+
     @safe
     def ai_cached(self, chat_id, ids):
         c = self._ai_cache()
@@ -1628,7 +1635,7 @@ class Core:
                               headers={"Authorization": f"Bearer {a['api_key']}", "Content-Type": "application/json"},
                               json={"model": a.get("model") or "deepseek-chat", "temperature": 0,
                                     "response_format": {"type": "json_object"},
-                                    "messages": [{"role": "system", "content": self.AI_PROMPT},
+                                    "messages": [{"role": "system", "content": self.AI_PROMPT + self._ai_shots()},
                                                  {"role": "user", "content": f"来源：{chat_title}\n\n{body}"}]})
             if r.status_code != 200:
                 raise Exception(f"AI 接口返回 {r.status_code}：{r.text[:200]}")
@@ -1655,8 +1662,12 @@ class Core:
         out = {}
         for i in range(0, len(todo), 40):
             batch = todo[i:i + 40]
+            ex = self._ai_examples()
+            shots = {}
+            if ex["ads"]: shots["ads_the_user_marked"] = [e["t"][:200] for e in ex["ads"][-12:]]
+            if ex["oks"]: shots["not_ads_the_user_marked"] = [e["t"][:200] for e in ex["oks"][-8:]]
             qs = {f"m{x['id']}": {"type": "noul", "criteria": self.JEV_CRIT,
-                                  "instructions": {"message": x["text"][:800], "question": self.JEV_Q}} for x in batch}
+                                  "instructions": {"message": x["text"][:800], "question": self.JEV_Q, **shots}} for x in batch}
             r = requests.post(a.get("base_url") or "https://api.typesafe.ai/v1/systemone", timeout=30,
                               proxies={"http": px, "https": px} if px else None,
                               headers={"Authorization": f"Bearer {a['api_key']}", "Content-Type": "application/json"},
@@ -1675,9 +1686,36 @@ class Core:
         return out
 
     @safe
-    def ai_mark(self, chat_id, msg_id, is_ad):
+    def ai_mark(self, chat_id, msg_id, is_ad, text=""):
         # manual marks are stored as "ad"/"ok" so they always beat the model and work in channels too
-        self._ai_cache()[f"{chat_id}:{msg_id}"] = "ad" if is_ad else "ok"; self._ai_save(); return True
+        self._ai_cache()[f"{chat_id}:{msg_id}"] = "ad" if is_ad else "ok"; self._ai_save()
+        text = (text or "").strip()
+        if len(text) >= 4:   # remember it as a teaching example
+            ex = self._ai_examples()
+            for k in ("ads", "oks"): ex[k] = [x for x in ex[k] if x["t"] != text]
+            ex["ads" if is_ad else "oks"].append({"t": text[:600], "chat": chat_id, "ts": int(time.time())})
+            ex["ads"] = ex["ads"][-300:]; ex["oks"] = ex["oks"][-300:]
+            with open(os.path.join(DATA, "ai_examples.json"), "w", encoding="utf-8") as f: json.dump(ex, f, ensure_ascii=False)
+        return True
+
+    def _ai_examples(self):
+        try:
+            with open(os.path.join(DATA, "ai_examples.json"), encoding="utf-8") as f: ex = json.load(f)
+        except Exception:
+            ex = {}
+        ex.setdefault("ads", []); ex.setdefault("oks", [])
+        return ex
+
+    @safe
+    def ai_examples(self):
+        return self._ai_examples()
+
+    @safe
+    def ai_forget_example(self, text):
+        ex = self._ai_examples()
+        for k in ("ads", "oks"): ex[k] = [x for x in ex[k] if x["t"] != text]
+        with open(os.path.join(DATA, "ai_examples.json"), "w", encoding="utf-8") as f: json.dump(ex, f, ensure_ascii=False)
+        return True
 
     @safe
     def ai_test(self):
