@@ -39,7 +39,9 @@ DEFAULT_CFG = {
     "ghost": {"no_read": False, "no_typing": False, "offline": False},
     "antirecall": True,
     "translate_to": "zh-CN",
-    "theme": "light", "accent": "#3b82f6", "notify": True, "notify_mentions": True, "auto_update": True, "auto_install": True, "close_to_tray": True, "send_translate_to": "en", "auto_tr_chats": [],
+    "theme": "light", "accent": "#3b82f6", "notify": True, "notify_mentions": True, "auto_update": True, "auto_install": True,
+    "ai": {"enabled": False, "provider": "deepseek", "base_url": "https://api.deepseek.com", "model": "deepseek-chat",
+           "api_key": "", "use_proxy": False, "action": "collapse", "in_feed": True}, "close_to_tray": True, "send_translate_to": "en", "auto_tr_chats": [],
 }
 
 
@@ -168,6 +170,7 @@ class Core:
                 log(f"{fn.__name__} failed: {traceback.format_exc()}")
                 return {"ok": False, "error": f"{type(e).__name__}: {e}"}
         wrap.__name__ = fn.__name__
+        wrap.__wrapped__ = fn
         return wrap
 
     def _proxy(self):
@@ -1316,6 +1319,83 @@ class Core:
         # force a non-client repaint (Windows 10 needs this)
         user32.SetWindowPos(wintypes.HWND(hwnd), 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020)
         return True
+
+    # ---------- AI ad detection (OpenAI-compatible: DeepSeek / OpenAI / any) ----------
+    def _ai_cache_path(self):
+        return os.path.join(DATA, "ai_ads.json")
+
+    def _ai_cache(self):
+        if getattr(self, "_aic", None) is None:
+            try:
+                with open(self._ai_cache_path(), encoding="utf-8") as f: self._aic = json.load(f)
+            except Exception:
+                self._aic = {}
+        return self._aic
+
+    def _ai_save(self):
+        c = self._ai_cache()
+        if len(c) > 20000:
+            for k in list(c)[:len(c) - 20000]: c.pop(k)
+        with open(self._ai_cache_path(), "w", encoding="utf-8") as f: json.dump(c, f, ensure_ascii=False)
+
+    AI_PROMPT = ("你是 Telegram 群聊/频道的广告识别器。判断每条消息是否是广告或垃圾推广："
+                 "包括推广其他频道/群/机器人、引流加好友、卖课/卖号/代充/代开、博彩、色情引流、币圈拉盘喊单、刷单兼职、"
+                 "赞助商推广、带邀请码的拉新、与上下文无关的营销。正常聊天、新闻、正常分享链接、频道自己的正常内容不算广告。"
+                 "只输出 JSON：{\"ads\":[广告消息的 id 列表]}，不要输出其他内容。")
+
+    @safe
+    def ai_cached(self, chat_id, ids):
+        c = self._ai_cache()
+        return {str(i): c[f"{chat_id}:{i}"] for i in ids if f"{chat_id}:{i}" in c}
+
+    @safe
+    def ai_classify(self, chat_id, items, chat_title=""):
+        """items: [{id, text}] -> {id: true/false}. Results are cached per message."""
+        import requests
+        a = self.cfg.get("ai") or {}
+        if not a.get("api_key"): raise Exception("还没填 AI 的 API Key")
+        c = self._ai_cache(); out = {}; todo = []
+        for it in items:
+            k = f"{chat_id}:{it['id']}"
+            if k in c: out[str(it["id"])] = c[k]
+            elif (it.get("text") or "").strip(): todo.append(it)
+        for i in range(0, len(todo), 25):
+            batch = todo[i:i + 25]
+            body = "\n".join(f"[id={x['id']}] " + x["text"].replace("\n", " ")[:600] for x in batch)
+            px = self._proxy_url() if a.get("use_proxy") else None
+            url = a.get("base_url", "https://api.deepseek.com").rstrip("/")
+            if not url.endswith("/chat/completions"):
+                url += "/chat/completions" if url.endswith("/v1") or "deepseek" in url else "/v1/chat/completions"
+            r = requests.post(url, timeout=40, proxies={"http": px, "https": px} if px else None,
+                              headers={"Authorization": f"Bearer {a['api_key']}", "Content-Type": "application/json"},
+                              json={"model": a.get("model") or "deepseek-chat", "temperature": 0,
+                                    "response_format": {"type": "json_object"},
+                                    "messages": [{"role": "system", "content": self.AI_PROMPT},
+                                                 {"role": "user", "content": f"来源：{chat_title}\n\n{body}"}]})
+            if r.status_code != 200:
+                raise Exception(f"AI 接口返回 {r.status_code}：{r.text[:200]}")
+            txt = r.json()["choices"][0]["message"]["content"]
+            try:
+                ads = set(int(x) for x in json.loads(txt[txt.find("{"):txt.rfind("}") + 1]).get("ads", []))
+            except Exception:
+                log(f"ai parse failed: {txt[:300]}"); ads = set()
+            for x in batch:
+                v = x["id"] in ads
+                c[f"{chat_id}:{x['id']}"] = v; out[str(x["id"])] = v
+        if todo: self._ai_save()
+        return out
+
+    @safe
+    def ai_mark(self, chat_id, msg_id, is_ad):
+        self._ai_cache()[f"{chat_id}:{msg_id}"] = bool(is_ad); self._ai_save(); return True
+
+    @safe
+    def ai_test(self):
+        c = self._ai_cache(); c.pop("0:1", None); c.pop("0:2", None)
+        r = Core.ai_classify.__wrapped__(self, 0, [{"id": 1, "text": "加我飞机 @xxxx 高价收U 秒到账，代开各类发票，进群领红包"}, {"id": 2, "text": "今晚有人一起去吃饭吗"}], "测试")
+        c.pop("0:1", None); c.pop("0:2", None)
+        if r.get("1") is not True: raise Exception("接口通了，但模型没认出测试广告，换个模型试试")
+        return r
 
     @safe
     def read_log(self, lines=300):

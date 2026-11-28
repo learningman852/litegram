@@ -398,6 +398,8 @@ function filterOf(m, kind) {
   const low = hay.toLowerCase();
   const cid = m.chat || (S.cur && S.cur.id);
   for (const r of compiledRules()) { if (r.chat && r.chat !== cid) continue; if (r.re ? r.re.test(hay) : low.includes(r.p)) return { action: r.action, why: r.raw }; }
+  const ai = S.cfg.ai || {};
+  if (ai.enabled && cid != null && AI.res.get(`${cid}:${m.id}`) === true) return { action: ai.action || 'collapse', why: 'AI 判定为广告', ai: true };
   return null;
 }
 
@@ -460,7 +462,7 @@ function renderMsgs(toBottom, keepAnchor) {
   vis.forEach((v, i) => {
     const d = new Date(v.m.date).toDateString();
     if (d !== lastDay) { html += `<div class="day">${dayLabel(new Date(v.m.date))}</div>`; lastDay = d; }
-    if (v.col) { html += `<div class="collapsed" data-uncol="${v.m.id}">${ICON.eyeOff}已折叠 ${esc(v.m.sender || '')} 的一条消息 · 命中「${esc(v.why)}」</div>`; return; }
+    if (v.col) { html += `<div class="collapsed" data-uncol="${v.m.id}">${ICON.eyeOff}已折叠 ${esc(v.m.sender || '')} 的一条消息 · ${v.why === 'AI 判定为广告' ? 'AI 判定为广告' : `命中「${esc(v.why)}」`}</div>`; return; }
     const p = vis[i - 1], n = vis[i + 1];
     html += msgHTML(v.m, p && !p.col ? p.m : null, n && !n.col ? n.m : null);
   });
@@ -474,7 +476,43 @@ function renderMsgs(toBottom, keepAnchor) {
   else if (keepAnchor) box.scrollTop = box.scrollHeight - oldH + oldTop;
   else box.scrollTop = oldTop;
   if (S.cur && autoTrOn(S.cur.id)) queueAutoTr();
+  if (S.cur && S.cur.kind !== 'user' && S.cur.kind !== 'bot') aiQueue(S.cur.id, S.cur.title, S.msgs);
 }
+
+// ---------- AI ad detection ----------
+const AI = { res: new Map(), asked: new Set(), busy: false, q: [], errShown: 0 };
+function aiCandidates(chat, msgs) {
+  return msgs.filter(m => !m.out && !m.service && !AI.asked.has(`${chat}:${m.id}`) && ((m.text || '').trim().length >= 6 || (m.buttons || []).length))
+    .map(m => ({ id: m.id, text: [(m.text || ''), (m.buttons || []).flat().map(b => b.text + (b.url ? ' ' + b.url : '')).join(' '), m.fwd ? '转发自 ' + m.fwd : '', m.media && m.media.kind === 'webpage' ? (m.media.title || '') + ' ' + (m.media.url || '') : ''].filter(Boolean).join(' | ') }));
+}
+async function aiQueue(chat, title, msgs) {
+  const ai = S.cfg.ai || {}; if (!ai.enabled || !ai.api_key) return;
+  const items = aiCandidates(chat, msgs).filter(x => !(filterOf({ ...msgs.find(m => m.id === x.id), chat }) || {}).why); if (!items.length) return;
+  items.forEach(x => AI.asked.add(`${chat}:${x.id}`));
+  // 1) cached verdicts, instantly
+  try { const c = await call('ai_cached', chat, items.map(x => x.id)); let hit = false; for (const [k, v] of Object.entries(c)) { AI.res.set(`${chat}:${k}`, v); if (v) hit = true; } if (hit) aiRerender(chat); const rest = items.filter(x => !(String(x.id) in c)); if (!rest.length) return; AI.q.push({ chat, title, items: rest.slice(-60) }); } catch { return; }
+  aiPump();
+}
+async function aiPump() {
+  if (AI.busy || !AI.q.length) return; AI.busy = true;
+  const job = AI.q.shift();
+  try {
+    const r = await call('ai_classify', job.chat, job.items, job.title);
+    let hit = false; for (const [k, v] of Object.entries(r)) { AI.res.set(`${job.chat}:${k}`, v); if (v) hit = true; }
+    if (hit) aiRerender(job.chat);
+  } catch (e) {
+    job.items.forEach(x => AI.asked.delete(`${job.chat}:${x.id}`));
+    if (Date.now() - AI.errShown > 60000) { AI.errShown = Date.now(); toast('AI 识别广告出错', e.message.replace(/^\w+: /, ''), 'err'); }
+  }
+  AI.busy = false; setTimeout(aiPump, 300);
+}
+let _aiRT;
+function aiRerender(chat) { clearTimeout(_aiRT); _aiRT = setTimeout(() => { if (S.cur && S.cur.id === chat && !$('#chat-view').classList.contains('hidden')) renderMsgs(nearBottom()); if (!$('#feed-view').classList.contains('hidden')) renderFeed(); }, 200); }
+async function aiMark(m, isAd) {
+  const chat = m.chat || S.cur.id; AI.res.set(`${chat}:${m.id}`, isAd); await tryCall('ai_mark', chat, m.id, isAd);
+  toast(isAd ? '已标为广告' : '已标为不是广告', '以后这条不再判断'); renderMsgs();
+}
+const AI_PRESETS = { deepseek: ['https://api.deepseek.com', 'deepseek-chat', false], openai: ['https://api.openai.com/v1', 'gpt-4o-mini', true], custom: ['', '', false] };
 
 // ---------- translation (Turrit-style) ----------
 const autoTrOn = id => (S.cfg.auto_tr_chats || []).includes(id);
@@ -528,6 +566,7 @@ async function openFeed(refresh) {
   $('#feed-sub').textContent = '正在拉取最近更新的频道…';
   const r = await tryCall('get_feed', 6, 40, !!S.cfg.feed_include_muted);
   feedItems = r || []; renderFeed();
+  if ((S.cfg.ai || {}).in_feed !== false) { const by = new Map(); feedItems.forEach(m => { if (!by.has(m.chat)) by.set(m.chat, []); by.get(m.chat).push(m); }); for (const [c, ms] of by) aiQueue(c, ms[0].chat_title, ms); }
 }
 function renderFeed() {
   let hidden = 0;
@@ -862,6 +901,7 @@ function msgCtx(e, m) {
   if (m.out && !m.media && !m.deleted) items.push({ icon: 'edit', label: '编辑', fn: () => setReply(m, true) });
   items.push('-');
   items.push({ icon: 'filter', label: sel ? `把「${sel.slice(0, 10)}」加入屏蔽词` : '添加屏蔽词…', fn: () => ruleDialog(m, sel) });
+  if ((S.cfg.ai || {}).enabled && !m.out && S.cur.kind !== 'user') { const isAd = AI.res.get(`${S.cur.id}:${m.id}`) === true; items.push({ icon: 'bot', label: isAd ? 'AI 判断错了，不是广告' : 'AI：标为广告', fn: () => aiMark(m, !isAd) }); }
   if (!m.out && m.sender_id && S.cur.kind === 'group') items.push({ icon: 'ban', label: `屏蔽 ${m.sender || '此人'} 的消息`, fn: () => blockSender(m.sender_id, m.sender) });
   items.push({ icon: 'hash', label: `复制消息 ID（${m.id}）`, fn: () => navigator.clipboard.writeText(String(m.id)) });
   if (m.sender_id) items.push({ icon: 'user', label: `复制发送者 ID`, fn: () => navigator.clipboard.writeText(String(m.sender_id)) });
@@ -959,7 +999,7 @@ async function toggleInfo() {
 // ---------- modal / settings ----------
 function closeModal() { $('#modal').classList.add('hidden'); $('#modal-card').className = 'modal-card'; }
 function modalSmall(html) { const c = $('#modal-card'); c.className = 'modal-card small'; c.innerHTML = `<button class="icon-btn close-x" onclick="closeModal()">${ICON.x}</button>` + html; $('#modal').classList.remove('hidden'); }
-const SET_TABS = [['filter', 'filter', '消息过滤'], ['privacy', 'ban', '防骚扰与隐私'], ['ghost', 'ghost', '幽灵模式'], ['shield', 'shield', '防撤回'], ['look', 'palette', '外观'], ['net', 'wifi', '网络与翻译'], ['data', 'database', '存储与账号']];
+const SET_TABS = [['filter', 'filter', '消息过滤'], ['ai', 'bot', 'AI 识别广告'], ['privacy', 'ban', '防骚扰与隐私'], ['ghost', 'ghost', '幽灵模式'], ['shield', 'shield', '防撤回'], ['look', 'palette', '外观'], ['net', 'wifi', '网络与翻译'], ['data', 'database', '存储与账号']];
 let setTab = 'filter', draft = null;
 function openSettings(tab) {
   draft = JSON.parse(JSON.stringify(S.cfg)); setTab = tab || setTab;
@@ -983,6 +1023,19 @@ function drawSet() {
     <div class="card" id="priv-box"><div class="skeleton" style="height:180px;border-radius:10px;margin:10px 0"></div></div>
     <div class="card">${opt('s-feed-muted', '频道动态里包含已静音的频道', '默认不显示静音频道的更新', S.cfg.feed_include_muted)}</div>
     <p class="muted small">本客户端只在你点开时加载图片缩略图，文件从不自动下载，不怕木马自动下载。</p>`;
+  } else if (setTab === 'ai') {
+    const a = { enabled: false, provider: 'deepseek', base_url: 'https://api.deepseek.com', model: 'deepseek-chat', api_key: '', use_proxy: false, action: 'collapse', in_feed: true, ...(draft.ai || {}) };
+    h = `<h2>AI 识别广告</h2><p class="desc">关键词抓不住的软广、引流、喊单，交给大模型判断。只看群和频道里的文字消息，私聊不发送；每条只判断一次，结果存在本机。用的是你自己的 API Key，费用很低（DeepSeek 大约几分钱能判断上千条）。</p>
+    <div class="card">${opt('s-ai-on', '启用 AI 识别广告', '打开聊天和频道动态时，自动判断新消息', a.enabled)}${opt('s-ai-feed', '频道动态里也识别', '', a.in_feed !== false)}</div>
+    <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:12px">
+      <div class="row2" style="margin:0;grid-template-columns:1fr 1fr"><label>服务商<select id="s-ai-prov"><option value="deepseek" ${a.provider === 'deepseek' ? 'selected' : ''}>DeepSeek（国内直连）</option><option value="openai" ${a.provider === 'openai' ? 'selected' : ''}>OpenAI（走代理）</option><option value="custom" ${a.provider === 'custom' ? 'selected' : ''}>自定义（兼容 OpenAI 接口）</option></select></label>
+      <label>判定为广告后<select id="s-ai-act"><option value="collapse" ${a.action === 'collapse' ? 'selected' : ''}>折叠成一行</option><option value="hide" ${a.action === 'hide' ? 'selected' : ''}>直接隐藏</option></select></label></div>
+      <label>API Key<input id="s-ai-key" type="password" value="${esc(a.api_key)}" placeholder="sk-..."></label>
+      <div class="row2" style="margin:0"><label>模型<input id="s-ai-model" value="${esc(a.model)}"></label><label>接口地址<input id="s-ai-url" value="${esc(a.base_url)}"></label></div>
+      <label class="switch-line" style="font-size:13px"><span>请求走上面「网络」里的代理</span><input type="checkbox" id="s-ai-px" class="switch" ${a.use_proxy ? 'checked' : ''}></label>
+      <div><button class="btn small" id="s-ai-test">测试连接</button> <span class="muted small" id="s-ai-msg"></span></div>
+    </div>
+    <p class="muted small">判错了可以右键消息 →「AI 判断错了，不是广告」。</p>`;
   } else if (setTab === 'ghost') {
     h = `<h2>幽灵模式</h2><p class="desc">看消息不留痕迹。注意：发消息、回复等主动操作仍会让你上线，这是服务器端限制。Telegram 条款不鼓励这类功能，自用即可。</p>
     <div class="card">${opt('s-g-read', '不发送已读回执', '打开聊天后对方仍显示未读，可在聊天信息里手动标已读', g.no_read)}${opt('s-g-type', '不发送「正在输入」', '打字时对方看不到输入状态', g.no_typing)}${opt('s-g-off', '保持离线', '每 20 秒向服务器报告离线，别人看你一直是“最近上线”', g.offline)}</div>`;
@@ -1010,12 +1063,20 @@ function drawSet() {
     <div class="opt"><div class="ot"><b>自动下载并安装</b><small>后台悄悄下载，退出时自动装好；关掉则每次弹窗问你</small></div><input type="checkbox" class="switch" id="s-auto-ins" ${S.cfg.auto_install !== false ? 'checked' : ''}></div>
     <div class="opt"><div class="ot"><b>关闭窗口时最小化到托盘</b><small>右下角托盘图标常驻（不显示红点，鼠标悬停可看未读数）；右键托盘图标可退出</small></div><input type="checkbox" class="switch" id="s-tray" ${S.cfg.close_to_tray !== false ? 'checked' : ''}></div></div>`;
   }
-  const dirty = ['filter', 'ghost', 'shield', 'look', 'net'].includes(setTab);
+  const dirty = ['filter', 'ai', 'ghost', 'shield', 'look', 'net'].includes(setTab);
   b.innerHTML = `<button class="icon-btn close-x" id="set-close">${ICON.x}</button>` + h + (dirty ? `<div class="set-foot"><button class="btn ghost" id="set-cancel">取消</button><button class="btn primary" id="set-save">保存</button></div>` : '');
   bindSet(b);
   const quick = (id, key) => { const el = $('#' + id); if (el) el.onchange = async () => { S.cfg[key] = el.checked; draft[key] = el.checked; await tryCall('save_config', { [key]: el.checked }); }; };
   quick('s-auto-upd', 'auto_update'); quick('s-tray', 'close_to_tray'); quick('s-auto-ins', 'auto_install'); quick('s-feed-muted', 'feed_include_muted');
   if (setTab === 'privacy') loadPrivacy();
+  if (setTab === 'ai') {
+    $('#s-ai-prov').onchange = e => { const p = AI_PRESETS[e.target.value]; if (p[0]) { $('#s-ai-url').value = p[0]; $('#s-ai-model').value = p[1]; $('#s-ai-px').checked = p[2]; } };
+    $('#s-ai-test').onclick = async () => {
+      readSet(); const msg = $('#s-ai-msg'); msg.textContent = '测试中…';
+      await tryCall('save_config', { ai: draft.ai }); S.cfg.ai = draft.ai;
+      const r = await API.ai_test(); msg.textContent = r && r.ok ? '✅ 连接正常，能认出广告' : '❌ ' + (r ? r.error.replace(/^\w+: /, '') : '');
+    };
+  }
 }
 const PRIV_ROWS = [
   ['invites', '谁能拉我进群', '设为「联系人」后，陌生人拉群需要你同意', ['everybody', 'contacts']],
@@ -1045,7 +1106,8 @@ function readSet() {
     $$('[data-r]').forEach(el => f.rules[el.dataset.r].pattern = el.value.trim());
     $$('[data-rx]').forEach(el => f.rules[el.dataset.rx].regex = el.checked);
     $$('[data-ra]').forEach(el => f.rules[el.dataset.ra].action = el.value);
-  } else if (setTab === 'ghost') draft.ghost = { no_read: v('s-g-read').checked, no_typing: v('s-g-type').checked, offline: v('s-g-off').checked };
+  } else if (setTab === 'ai') draft.ai = { enabled: v('s-ai-on').checked, in_feed: v('s-ai-feed').checked, provider: v('s-ai-prov').value, action: v('s-ai-act').value, api_key: v('s-ai-key').value.trim(), model: v('s-ai-model').value.trim(), base_url: v('s-ai-url').value.trim(), use_proxy: v('s-ai-px').checked };
+  else if (setTab === 'ghost') draft.ghost = { no_read: v('s-g-read').checked, no_typing: v('s-g-type').checked, offline: v('s-g-off').checked };
   else if (setTab === 'shield') draft.antirecall = v('s-ar').checked;
   else if (setTab === 'look') { draft.theme = v('s-dark').checked ? 'dark' : 'light'; draft.notify = v('s-notify').checked; draft.notify_mentions = v('s-notify-at').checked; draft.folder_layout = v('s-flayout').value; }
   else if (setTab === 'net') { draft.proxy = { enabled: v('s-px-on').checked, type: v('s-px-type').value, host: v('s-px-host').value.trim(), port: Number(v('s-px-port').value) || 0, user: v('s-px-user').value, password: v('s-px-pass').value }; draft.translate_to = v('s-tl').value; }
@@ -1068,7 +1130,7 @@ function bindSet(b) {
       readSet(); draft.filters.rules = draft.filters.rules.filter(r => r.pattern);
       for (const r of draft.filters.rules) if (r.regex) try { new RegExp(r.pattern) } catch { return toast('正则写错了', r.pattern, 'err'); }
       const r = await tryCall('save_config', draft); if (!r) return;
-      S.cfg = draft; applyTheme(); closeModal(); toast('已保存'); renderFolders();
+      S.cfg = draft; applyTheme(); closeModal(); toast('已保存'); renderFolders(); AI.asked.clear();
       if (r.reconnect) { toast('正在用新代理重连…'); const c = await tryCall('connect'); if (c && c.authorized) loadDialogs(); }
       if (S.cur) renderMsgs();
     }
