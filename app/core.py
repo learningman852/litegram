@@ -416,7 +416,8 @@ class Core:
                 "muted": self._dialog_muted(d),
                 "last": lt[:120], "date": _dt(d.date), "has_photo": bool(getattr(e, "photo", None)) and not isinstance(getattr(e, "photo", None), (types.UserProfilePhotoEmpty, types.ChatPhotoEmpty)),
                 "username": getattr(e, "username", None), "verified": bool(getattr(e, "verified", False)),
-                "members": getattr(e, "participants_count", None), "online": self._status(e)}
+                "members": getattr(e, "participants_count", None), "online": self._status(e),
+                "contact": bool(getattr(e, "contact", False)), "folder_id": d.folder_id}
 
     def _dialog_muted(self, d):
         m = self._effective_mute(d.dialog.notify_settings, d.entity)
@@ -437,6 +438,36 @@ class Core:
             ds = await self.client.get_dialogs(limit=300, archived=archived)
             return [self._dialog(d) for d in ds]
         return self.run(go(), 120)
+
+    @safe
+    def get_folders(self):
+        async def go():
+            r = await self.client(functions.messages.GetDialogFiltersRequest())
+            items = getattr(r, "filters", r)
+            out = []
+            def ids(lst):
+                res = []
+                for p in lst or []:
+                    try: res.append(utils.get_peer_id(p))
+                    except Exception: pass
+                return res
+            for f in items:
+                if isinstance(f, types.DialogFilterDefault):
+                    out.append({"default": True}); continue
+                t = getattr(f, "title", "")
+                t = getattr(t, "text", t) or ""
+                out.append({
+                    "id": f.id, "title": t, "emoticon": getattr(f, "emoticon", None) or "",
+                    "chatlist": isinstance(f, types.DialogFilterChatlist),
+                    "pinned": ids(getattr(f, "pinned_peers", [])), "include": ids(getattr(f, "include_peers", [])),
+                    "exclude": ids(getattr(f, "exclude_peers", [])),
+                    "contacts": bool(getattr(f, "contacts", False)), "non_contacts": bool(getattr(f, "non_contacts", False)),
+                    "groups": bool(getattr(f, "groups", False)), "broadcasts": bool(getattr(f, "broadcasts", False)),
+                    "bots": bool(getattr(f, "bots", False)), "exclude_muted": bool(getattr(f, "exclude_muted", False)),
+                    "exclude_read": bool(getattr(f, "exclude_read", False)), "exclude_archived": bool(getattr(f, "exclude_archived", False)),
+                })
+            return out
+        return self.run(go())
 
     async def _entity(self, chat_id):
         e = self.entities.get(chat_id)
@@ -691,6 +722,11 @@ class Core:
         try: return tuple(int(x) for x in str(v).lstrip("vV").split("."))
         except Exception: return (0,)
 
+    @staticmethod
+    def _installed():
+        d = os.path.dirname(sys.executable)
+        return bool(getattr(sys, "frozen", False)) and any(f.lower().startswith("unins") and f.lower().endswith(".exe") for f in os.listdir(d))
+
     @safe
     def version(self):
         return {"version": VERSION, "frozen": bool(getattr(sys, "frozen", False))}
@@ -705,7 +741,9 @@ class Core:
             return {"current": VERSION, "latest": VERSION, "has_update": False}
         r.raise_for_status()
         j = r.json()
-        asset = next((a for a in j.get("assets", []) if a["name"].lower().endswith(".exe")), None)
+        want = "setup" if self._installed() else "portable"
+        exes = [a for a in j.get("assets", []) if a["name"].lower().endswith(".exe")]
+        asset = next((a for a in exes if want in a["name"].lower()), None) or (exes[0] if exes else None)
         latest = j.get("tag_name", "").lstrip("vV")
         return {"current": VERSION, "latest": latest, "notes": j.get("body") or "", "date": j.get("published_at"),
                 "has_update": bool(asset) and self._vtuple(latest) > self._vtuple(VERSION),
@@ -718,7 +756,8 @@ class Core:
             raise Exception("开发模式下不能自更新，请用打包好的 exe")
         px = self._proxy_url()
         exe = sys.executable
-        new = os.path.join(tempfile.gettempdir(), "LiteGram_update.exe")
+        installed = self._installed()
+        new = os.path.join(tempfile.gettempdir(), "LiteGram-Setup.exe" if installed else "LiteGram_update.exe")
         with requests.get(url, stream=True, timeout=30, proxies={"http": px, "https": px} if px else None) as r:
             r.raise_for_status()
             total = int(r.headers.get("content-length") or 0); got = 0; last = 0
@@ -732,6 +771,25 @@ class Core:
         with open(new, "rb") as f:
             if f.read(2) != b"MZ": raise Exception("下载到的不是 exe，请重试")
         self.emit("update_progress", {"p": 1, "got": total, "total": total})
+        if installed:
+            # Inno Setup: silent upgrade in place, then it relaunches the app (postinstall entry)
+            bat = os.path.join(tempfile.gettempdir(), "litegram_update.bat")
+            with open(bat, "w", encoding="gbk", errors="ignore") as f:
+                f.write(f"""@echo off
+:wait
+tasklist /FI "PID eq {os.getpid()}" | find "{os.getpid()}" >nul && (timeout /t 1 /nobreak >nul & goto wait)
+"{new}" /SILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL
+del "%~f0"
+""")
+            subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000 | 0x00000008, close_fds=True)
+            def bye2():
+                time.sleep(0.5)
+                try:
+                    if self.client: self.run(self.client.disconnect(), 5)
+                except Exception: pass
+                os._exit(0)
+            threading.Thread(target=bye2, daemon=True).start()
+            return True
         bat = os.path.join(tempfile.gettempdir(), "litegram_update.bat")
         with open(bat, "w", encoding="gbk", errors="ignore") as f:
             f.write(f"""@echo off
@@ -809,6 +867,10 @@ del "%~f0"
                     self.mute_defaults[key] = bool(self._is_muted(up.notify_settings))
                     self.muted.clear()
                     self.emit("mute_defaults", self.mute_defaults)
+
+        @c.on(events.Raw((types.UpdateDialogFilter, types.UpdateDialogFilters, types.UpdateDialogFilterOrder)))
+        async def on_folders(up):
+            self.emit("folders", {})
 
         @c.on(events.MessageEdited())
         async def on_edit(ev):

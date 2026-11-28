@@ -20,12 +20,28 @@ jobs:
           pip install -r requirements.txt
       - name: Smoke test imports
         run: python -c "import sys; sys.path.insert(0,'app'); import core, main, tray, webview, telethon, cryptg, qrcode, windows_toasts, pystray, pystray._win32; print('imports ok')"
-      - name: Build exe
+      - name: Build portable exe
         run: pyinstaller --noconfirm --onefile --windowed --name LiteGram --icon app/icon.ico --add-data "app/ui;ui" --add-data "app/icon.ico;." --hidden-import pystray._win32 --collect-submodules windows_toasts --collect-all webview app/main.py
+      - name: Build app folder for installer
+        run: pyinstaller --noconfirm --onedir --windowed --name LiteGram --distpath dist --workpath build2 --icon app/icon.ico --add-data "app/ui;ui" --add-data "app/icon.ico;." --hidden-import pystray._win32 --collect-submodules windows_toasts --collect-all webview app/main.py
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $v = python -c "import sys; sys.path.insert(0,'app'); from version import VERSION; print(VERSION)"
+          Invoke-WebRequest "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/ChineseSimplified.isl" -OutFile installer/ChineseSimplified.isl
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVersion=$v" installer/litegram.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Move-Item dist/LiteGram.exe dist/LiteGram-Portable.exe
+          Get-ChildItem dist
       - uses: actions/upload-artifact@v4
         with:
           name: LiteGram-windows
-          path: dist/LiteGram.exe
+          path: |
+            dist/LiteGram-Setup.exe
+            dist/LiteGram-Portable.exe
       - name: Read version
         id: ver
         shell: bash
@@ -42,14 +58,16 @@ jobs:
           tag_name: v${{ steps.ver.outputs.v }}
           name: LiteGram v${{ steps.ver.outputs.v }}
           body_path: notes.txt
-          files: dist/LiteGram.exe
+          files: |
+            dist/LiteGram-Setup.exe
+            dist/LiteGram-Portable.exe
       - name: Publish exe to build branch
         if: github.ref == 'refs/heads/main'
         shell: bash
         run: |
-          mkdir out && cp dist/LiteGram.exe out/ && cd out
+          mkdir out && cp dist/LiteGram-Setup.exe dist/LiteGram-Portable.exe out/ && cd out
           git init -q -b build
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add LiteGram.exe && git commit -qm "build ${GITHUB_SHA::7}"
+          git add -A && git commit -qm "build ${GITHUB_SHA::7}"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" build

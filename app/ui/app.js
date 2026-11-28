@@ -6,7 +6,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const COLORS = [['#ff885e', '#ff516a'], ['#ffcd6a', '#ffa85c'], ['#82b1ff', '#665fff'], ['#a0de7e', '#54cb68'], ['#53edd6', '#28c9b7'], ['#72d5fd', '#2a9ef1'], ['#e0a2f3', '#d669ed']];
 const grad = id => { const c = COLORS[Math.abs(Number(String(id).slice(-6))) % 7]; return `linear-gradient(135deg,${c[0]},${c[1]})`; };
 const nameColor = id => COLORS[Math.abs(Number(String(id).slice(-6))) % 7][1];
-const initials = t => { const s = String(t || '?').trim(); const c = [...s][0] || '?'; if (/[\u3400-\u9fff\uac00-\ud7af\u3040-\u30ff]/.test(c) || /\p{Extended_Pictographic}/u.test(c)) return c; const w = s.split(/\s+/).filter(x => /^[\p{L}\p{N}]/u.test(x)); return ((w[0] || s)[0] + (w[1] ? w[1][0] : '')).toUpperCase(); };
+const initials = t => { const s = String(t || '?').trim(); const c = [...s][0] || '?'; if (/[\u3400-\u9fff\uac00-\ud7af\u3040-\u30ff]/.test(c) || /\p{Extended_Pictographic}/u.test(c)) return c; const w = s.split(/\s+/).filter(x => /^[\p{L}\p{N}]/u.test(x)); return ((w[0] || s)[0] + (w[1] && /^[A-Za-z0-9]/.test(w[1]) ? w[1][0] : '')).toUpperCase(); };
 const fmtSize = b => !b ? '' : b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(1) + ' KB' : b < 1073741824 ? (b / 1048576).toFixed(1) + ' MB' : (b / 1073741824).toFixed(2) + ' GB';
 const fmtDur = s => s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '';
 const pad = n => String(n).padStart(2, '0');
@@ -62,7 +62,8 @@ const S = {
   cur: null, msgs: [], loadingOld: false, noMore: false, reply: null, editing: null,
   showFiltered: false, avatars: new Map(), media: new Map(), typing: new Map(), unseen: 0, findQ: '',
 };
-const FOLDERS = [['all', '全部'], ['unread', '未读'], ['user', '私聊'], ['group', '群组'], ['channel', '频道'], ['bot', '机器人'], ['archived', '归档']];
+const BUILTIN = [['all', '全部'], ['unread', '未读'], ['user', '私聊'], ['group', '群组'], ['channel', '频道'], ['bot', '机器人'], ['archived', '归档']];
+let FOLDERS = BUILTIN;
 
 // ---------- avatars & media (lazy) ----------
 const avQueue = []; let avBusy = 0;
@@ -169,16 +170,48 @@ function renderMe() {
 async function loadDialogs() {
   const [a, b] = await Promise.all([call('get_dialogs', false).catch(e => (toast('加载聊天失败', e.message, 'err'), [])), call('get_dialogs', true).catch(() => [])]);
   b.forEach(d => d.archived = true);
-  S.dialogs = [...a, ...b]; renderFolders(); renderDialogs();
+  S.dialogs = [...a, ...b];
+  await loadFolders(true);
+  renderFolders(); renderDialogs();
+}
+async function loadFolders(silent) {
+  let fs;
+  try { fs = await call('get_folders'); } catch { fs = []; }
+  S.tgFolders = {};
+  const custom = (fs || []).filter(f => !f.default);
+  if (custom.length) {
+    FOLDERS = [];
+    for (const f of fs) {
+      if (f.default) FOLDERS.push(['all', '全部']);
+      else { S.tgFolders['tg' + f.id] = f; FOLDERS.push(['tg' + f.id, (f.emoticon && /\p{Extended_Pictographic}/u.test(f.emoticon) ? f.emoticon + ' ' : '') + f.title]); }
+    }
+    if (!FOLDERS.some(x => x[0] === 'all')) FOLDERS.unshift(['all', '全部']);
+    FOLDERS.push(['archived', '归档']);
+  } else FOLDERS = BUILTIN;
+  if (!FOLDERS.some(x => x[0] === S.folder)) S.folder = 'all';
+  if (!silent) { renderFolders(); renderDialogs(); }
 }
 let _unreadT;
 function pushUnread() { clearTimeout(_unreadT); _unreadT = setTimeout(() => { const n = S.dialogs.filter(d => !d.archived && !d.muted).reduce((a, d) => a + (d.unread || 0), 0); API.set_unread && API.set_unread(n); document.title = n ? `(${n}) LiteGram` : 'LiteGram'; }, 300); }
 function renderFolders() {
   pushUnread();
   const cnt = k => S.dialogs.filter(d => folderMatch(d, k) && d.unread && !d.muted).length;
-  $('#folders').innerHTML = FOLDERS.map(([k, n]) => { const c = k === 'all' || k === 'archived' ? 0 : cnt(k); return `<button class="folder ${S.folder === k ? 'on' : ''}" data-f="${k}">${n}${c ? `<span class="cnt">${c}</span>` : ''}</button>`; }).join('');
+  $('#folders').innerHTML = FOLDERS.map(([k, n]) => { const c = k === 'archived' ? 0 : cnt(k); return `<button class="folder ${S.folder === k ? 'on' : ''}" data-f="${k}">${n}${c ? `<span class="cnt">${c}</span>` : ''}</button>`; }).join('');
+}
+function tgMatch(d, f) {
+  if (f.pinned.includes(d.id) || f.include.includes(d.id)) return true;
+  if (f.exclude.includes(d.id)) return false;
+  if (f.exclude_archived && d.archived) return false;
+  if (f.exclude_muted && d.muted) return false;
+  if (f.exclude_read && !d.unread && !d.mentions) return false;
+  if (d.kind === 'user') return d.contact ? f.contacts : f.non_contacts;
+  if (d.kind === 'bot') return f.bots;
+  if (d.kind === 'group') return f.groups;
+  if (d.kind === 'channel') return f.broadcasts;
+  return false;
 }
 function folderMatch(d, f) {
+  if (S.tgFolders && S.tgFolders[f]) return tgMatch(d, S.tgFolders[f]);
   if (f === 'archived') return d.archived;
   if (d.archived) return false;
   if (f === 'all') return true; if (f === 'unread') return d.unread > 0 || d.mentions > 0;
@@ -197,7 +230,11 @@ function renderDialogs() {
   const q = S.query.trim().toLowerCase();
   let list = S.dialogs.filter(d => folderMatch(d, S.folder) || (q && true));
   if (q) list = S.dialogs.filter(d => d.title.toLowerCase().includes(q) || (d.username || '').toLowerCase().includes(q));
-  list.sort((a, b) => (b.pinned - a.pinned) || (new Date(b.date) - new Date(a.date)));
+  const tf = S.tgFolders && S.tgFolders[S.folder];
+  if (tf && !q) {
+    const pin = id => { const i = tf.pinned.indexOf(id); return i < 0 ? 1e9 : i; };
+    list.sort((a, b) => (pin(a.id) - pin(b.id)) || (new Date(b.date) - new Date(a.date)));
+  } else list.sort((a, b) => (b.pinned - a.pinned) || (new Date(b.date) - new Date(a.date)));
   let html = list.map(dialogHTML).join('');
   if (S.globalRes) html += `<div class="list-head">全网搜索</div>` + (S.globalRes.length ? S.globalRes.map(r => `<div class="dlg" data-gid="${r.id}">${avatarHTML(r.id, r.title)}<div class="d-body"><div class="d-title">${esc(r.title)}</div><div class="d-last">${r.username ? '@' + esc(r.username) : ''}${r.members ? ' · ' + r.members + ' 人' : ''}</div></div></div>`).join('') : '<div class="list-head" style="font-weight:400">没找到</div>');
   if (!html) html = `<div class="empty" style="padding:40px 10px"><p class="muted">这里空空的</p></div>`;
@@ -605,6 +642,7 @@ window.onCore = ev => {
     }
     case 'mute': { const dl = S.dialogs.find(x => x.id === d.chat); if (dl) { dl.muted = d.muted; renderDialogs(); renderFolders(); if (S.cur === dl) renderHead(); } break; }
     case 'mute_defaults': loadDialogs(); break;
+    case 'folders': loadFolders(false); break;
     case 'update_progress': { const b = $('#upd-bar'); if (b) b.style.width = (d.p * 100) + '%'; const m = $('#upd-msg'); if (m && d.total) m.textContent = `正在下载… ${fmtSize(d.got)} / ${fmtSize(d.total)}`; break; }
     case 'upload': { let u = $('#upbar'); if (!u) { u = document.createElement('div'); u.id = 'upbar'; u.className = 'upload'; $('.composer').prepend(u); } u.style.width = (d.p * 100) + '%'; if (d.p >= 1) setTimeout(() => u.remove(), 600); break; }
   }
