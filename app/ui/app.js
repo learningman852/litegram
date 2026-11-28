@@ -888,6 +888,19 @@ async function openComments(postId) {
   $('#cmt-close').onclick = closeComments;
   $('#cmt-send').onclick = sendComment;
   $('#cmt-input').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendComment(); } };
+  $('#cmt-list').oncontextmenu = e => {
+    const el = e.target.closest('.cmt'); if (!el) return; e.preventDefault();
+    const m = (CM.vis || []).find(x => x.id === Number(el.dataset.cid)); if (!m) return;
+    const sel = String(getSelection() || '').trim();
+    const cctx = { chatId: m.chat, chatTitle: (d.title || '') + ' 评论区', allowSender: true, after: () => renderComments(false) };
+    const items = [
+      { icon: 'copy', label: sel ? '复制选中' : '复制文字', fn: () => navigator.clipboard.writeText(sel || m.text || '') },
+      { icon: 'filter', label: sel ? `把「${sel.slice(0, 10)}」加入屏蔽词` : '添加屏蔽词…', fn: () => ruleDialog(m, sel, cctx) },
+    ];
+    if (m.sender_id) items.push({ icon: 'ban', label: `屏蔽 ${m.sender || '此人'} 的消息`, fn: async () => { if (!S.cfg.filters.blocked_senders.some(b => b.id === m.sender_id)) S.cfg.filters.blocked_senders.push({ id: m.sender_id, name: m.sender }); await tryCall('save_config', { filters: S.cfg.filters }); renderComments(false); toast('已屏蔽', `${m.sender || '此人'} 的评论和消息不再显示`); } });
+    if (m.text) items.push({ icon: 'globe', label: '翻译', fn: async () => { const t = await tryCall('translate', m.text); if (t) { m.translated = t; toast('译文', t.slice(0, 140)); } } });
+    showCtx(e.clientX, e.clientY, items);
+  };
   $('#cmt-list').onclick = e => { const mb = e.target.closest('.media-box'), pv = e.target.closest('[data-cplay]') || (mb && mb.querySelector('[data-cplay]')); if (pv) return playCommentVideo(pv.dataset.cplay); const img = e.target.closest('.media-box[data-open="1"] img'); if (img) { $('#viewer-img').src = img.src; $('#viewer').classList.remove('hidden'); } };
   const r = await API.get_comments(d.id, postId, 0, 40);
   if (CM.post !== postId) return;
@@ -940,7 +953,7 @@ function playCommentVideo(key) {
   if (i >= 0) openPlayer(vids, i);
 }
 function cmtHTML(m) {
-  return `<div class="cmt"><div>${avatarHTML(m.sender_id, m.sender, 'sm')}</div><div class="cmt-b"><div class="cmt-n"><b style="color:${nameColor(m.sender_id)}">${esc(m.sender || '匿名')}</b><small>${new Date(m.date).toDateString() === new Date().toDateString() ? hm(new Date(m.date)) : dlgTime(m.date) + ' ' + hm(new Date(m.date))}</small></div>
+  return `<div class="cmt" data-cid="${m.id}"><div>${avatarHTML(m.sender_id, m.sender, 'sm')}</div><div class="cmt-b"><div class="cmt-n"><b style="color:${nameColor(m.sender_id)}">${esc(m.sender || '匿名')}</b><small>${new Date(m.date).toDateString() === new Date().toDateString() ? hm(new Date(m.date)) : dlgTime(m.date) + ' ' + hm(new Date(m.date))}</small></div>
     ${m.reply_to && m.reply_to !== CM.post ? (() => { const r = CM.list.find(x => x.id === m.reply_to); return r ? `<div class="rq"><div><b>${esc(r.sender || '')}</b><span>${esc((r.text || '').slice(0, 60))}</span></div></div>` : ''; })() : ''}
     ${cmtMediaHTML(m)}
     ${m.text ? `<div class="text">${linkify(m.text, m.entities)}</div>` : ''}</div></div>`;
@@ -1041,16 +1054,17 @@ function ruleCandidates(m, sel) {
   if (m.fwd) add(m.fwd);
   return c.slice(0, 12);
 }
-function ruleDialog(m, sel) {
+function ruleDialog(m, sel, ctx) {
+  ctx = ctx || { chatId: S.cur.id, chatTitle: S.cur.title, allowSender: S.cur.kind === 'group', after: () => renderMsgs() };
   const cands = ruleCandidates(m, sel);
   modalSmall(`<h2 style="font-size:17px">添加屏蔽词</h2><p class="muted small" style="margin-top:4px">勾选或自己输入，消息里只要出现就会被屏蔽</p>
     <div id="rd-cands" style="margin-top:12px">${cands.map((x, i) => `<label class="chip rd-chip" style="cursor:pointer"><input type="checkbox" data-rc="${i}" ${i === 0 && sel ? 'checked' : ''}> ${esc(x)}</label>`).join('') || '<span class="muted small">没找到明显的关键词，直接在下面输入</span>'}</div>
     <label style="margin-top:12px">自定义（多个用空格或逗号隔开）<input id="rd-custom" placeholder="例如：广告 推广 t.me/xxx"></label>
     <div class="row2" style="grid-template-columns:1fr 1fr;margin:12px 0 0">
       <label>处理方式<select id="rd-action"><option value="hide">直接隐藏</option><option value="collapse">折叠成一行</option></select></label>
-      <label>生效范围<select id="rd-scope"><option value="all">所有群和频道</option><option value="chat">只在「${esc(S.cur.title.slice(0, 10))}」</option></select></label>
+      <label>生效范围<select id="rd-scope"><option value="all">所有群和频道</option><option value="chat">只在「${esc((ctx.chatTitle || '').slice(0, 10))}」</option></select></label>
     </div>
-    ${m.sender_id && !m.out && S.cur.kind === 'group' ? `<label class="switch-line" style="margin-top:12px;font-size:13px"><span>同时屏蔽发送者「${esc(m.sender || '')}」</span><input type="checkbox" id="rd-sender" class="switch"></label>` : ''}
+    ${m.sender_id && !m.out && ctx.allowSender ? `<label class="switch-line" style="margin-top:12px;font-size:13px"><span>同时屏蔽发送者「${esc(m.sender || '')}」</span><input type="checkbox" id="rd-sender" class="switch"></label>` : ''}
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px"><button class="btn ghost" onclick="closeModal()">取消</button><button class="btn primary" id="rd-ok">屏蔽</button></div>`);
   $('#rd-ok').onclick = async () => {
     const picked = $$('[data-rc]').filter(x => x.checked).map(x => cands[+x.dataset.rc]);
@@ -1058,11 +1072,11 @@ function ruleDialog(m, sel) {
     const words = [...new Set([...picked, ...custom])];
     const blockSender = $('#rd-sender')?.checked;
     if (!words.length && !blockSender) return toast('还没选屏蔽词');
-    const action = $('#rd-action').value, chat = $('#rd-scope').value === 'chat' ? S.cur.id : null;
-    for (const w of words) if (!S.cfg.filters.rules.some(r => r.pattern === w && (r.chat || null) === chat)) S.cfg.filters.rules.push({ pattern: w, regex: false, action, ...(chat ? { chat, chat_title: S.cur.title } : {}) });
+    const action = $('#rd-action').value, chat = $('#rd-scope').value === 'chat' ? ctx.chatId : null;
+    for (const w of words) if (!S.cfg.filters.rules.some(r => r.pattern === w && (r.chat || null) === chat)) S.cfg.filters.rules.push({ pattern: w, regex: false, action, ...(chat ? { chat, chat_title: ctx.chatTitle } : {}) });
     if (blockSender && !S.cfg.filters.blocked_senders.some(b => b.id === m.sender_id)) S.cfg.filters.blocked_senders.push({ id: m.sender_id, name: m.sender });
     S.cfg.filters.enabled = true;
-    await tryCall('save_config', { filters: S.cfg.filters }); closeModal(); renderMsgs();
+    await tryCall('save_config', { filters: S.cfg.filters }); closeModal(); ctx.after();
     toast('已屏蔽', words.join('、') + (blockSender ? (words.length ? '，' : '') + '以及 ' + m.sender : ''));
   };
 }
