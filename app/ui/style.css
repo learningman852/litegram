@@ -302,3 +302,5 @@ body.rail-mode .fold-rail{display:flex} body.rail-mode .folders{display:none}
 .ip-cell{border:1px solid var(--line);background:var(--panel-2);border-radius:10px;height:40px;display:grid;place-items:center;cursor:pointer;color:var(--text)}
 .ip-cell.emo{font-size:20px} .ip-cell:hover{border-color:var(--accent)} .ip-cell.on{background:color-mix(in srgb,var(--accent) 16%,transparent);border-color:var(--accent);color:var(--accent)}
 .ip-cell svg{width:20px;height:20px}
+
+.media-box:has([data-play]){cursor:pointer}

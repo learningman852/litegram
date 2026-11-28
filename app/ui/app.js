@@ -1157,7 +1157,8 @@ function bindStatic() {
     const h = e.target.closest('[data-hist]'); if (h) return showHistory(S.msgs.find(m => m.id === Number(h.dataset.hist)));
     const c = e.target.closest('[data-uncol]'); if (c) { const m = S.msgs.find(x => x.id === Number(c.dataset.uncol)); c.outerHTML = msgHTML(m, null, null); observeAvatars($('#msgs-inner')); $$('[data-media]', $('#msgs-inner')).forEach(b => mObs.observe(b)); return; }
     if (e.target.id === 'toggle-filtered') return;
-    const pl = e.target.closest('[data-play]'); if (pl) return playVideo(pl);
+    const mb = e.target.closest('.media-box'), pl = e.target.closest('[data-play]') || (mb && !mb.querySelector('video') && mb.querySelector('[data-play]'));
+    if (pl) return playVideo(pl);
     const ap = e.target.closest('[data-aplay]'); if (ap) return playAudio(ap);
     const dl = e.target.closest('[data-dl]'); if (dl) return download(Number(dl.dataset.dl));
     const img = e.target.closest('.media-box[data-open="1"] img'); if (img) { $('#viewer-img').src = img.src; $('#viewer').classList.remove('hidden'); }
