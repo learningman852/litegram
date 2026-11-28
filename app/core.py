@@ -428,7 +428,8 @@ class Core:
                 "last": lt[:120], "date": _dt(d.date), "has_photo": bool(getattr(e, "photo", None)) and not isinstance(getattr(e, "photo", None), (types.UserProfilePhotoEmpty, types.ChatPhotoEmpty)),
                 "username": getattr(e, "username", None), "verified": bool(getattr(e, "verified", False)),
                 "members": getattr(e, "participants_count", None), "online": self._status(e),
-                "contact": bool(getattr(e, "contact", False)), "folder_id": d.folder_id}
+                "contact": bool(getattr(e, "contact", False)), "folder_id": d.folder_id,
+                "unread_mark": bool(getattr(d.dialog, "unread_mark", False))}
 
     def _dialog_muted(self, d):
         m = self._effective_mute(d.dialog.notify_settings, d.entity)
@@ -472,6 +473,41 @@ class Core:
                     "members": getattr(e, "participants_count", None), "online": self._status(e),
                     "contact": bool(getattr(e, "contact", False))}
         return self.run(go(), 30)
+
+    @safe
+    def fetch_dialogs(self, ids):
+        """Like tdesktop's checkLoadMoreChatsLists: load chats a folder references that aren't in the list yet."""
+        from telethon.tl.custom import Dialog
+        async def go():
+            out = []
+            ids_ = [int(i) for i in ids][:500]
+            for k in range(0, len(ids_), 90):
+                peers = []
+                for pid in ids_[k:k + 90]:
+                    try:
+                        ip = getattr(self, "_folder_inputs", {}).get(pid) or await self.client.get_input_entity(pid)
+                        peers.append(types.InputDialogPeer(ip))
+                    except Exception as e: log(f"fetch_dialogs input {pid}: {e}")
+                if not peers: continue
+                r = await self.client(functions.messages.GetPeerDialogsRequest(peers=peers))
+                ents = {utils.get_peer_id(x): x for x in list(r.users) + list(r.chats)}
+                msgs = {}
+                for m in r.messages:
+                    try:
+                        m._finish_init(self.client, ents, None)
+                        msgs[(utils.get_peer_id(m.peer_id), m.id)] = m
+                    except Exception: pass
+                for d in r.dialogs:
+                    if not isinstance(d, types.Dialog): continue
+                    try:
+                        pid = utils.get_peer_id(d.peer)
+                        dd = Dialog(self.client, d, ents, msgs.get((pid, d.top_message)))
+                        out.append(self._dialog(dd))
+                    except Exception as e:
+                        log(f"fetch_dialogs build {d.peer}: {e}")
+            log(f"fetch_dialogs: asked {len(ids_)}, got {len(out)}")
+            return out
+        return self.run(go(), 60)
 
     def _dialogs_safe(self, ds):
         out = []
@@ -523,7 +559,10 @@ class Core:
             def ids(lst):
                 res = []
                 for p in lst or []:
-                    try: res.append(utils.get_peer_id(p))
+                    try:
+                        pid = utils.get_peer_id(p); res.append(pid)
+                        if not hasattr(self, "_folder_inputs"): self._folder_inputs = {}
+                        self._folder_inputs[pid] = p
                     except Exception: pass
                 return res
             for f in items:

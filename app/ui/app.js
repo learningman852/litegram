@@ -192,6 +192,16 @@ async function _loadDialogs() {
   // 3) background: everything incl. archive (folders often reference older chats)
   API.load_all_dialogs();
 }
+let _fillBusy = false;
+async function fillFolderChats() {
+  if (_fillBusy || !S.tgFolders) return;
+  const have = new Set(S.dialogs.map(d => d.id)), want = new Set();
+  for (const f of Object.values(S.tgFolders)) for (const id of [...f.pinned, ...f.include]) if (!have.has(id)) want.add(id);
+  if (!want.size) return;
+  _fillBusy = true;
+  try { const r = await call('fetch_dialogs', [...want]); if (r && r.length) { mergeDialogs(r, false); scheduleListRender(); } } catch (e) { toast('分组里的部分聊天加载失败', e.message, 'err'); }
+  _fillBusy = false;
+}
 function mergeDialogs(list, full) {
   if (full) { S.dialogs = list; return; }
   const byId = new Map(S.dialogs.map(d => [d.id, d]));
@@ -213,6 +223,7 @@ async function loadFolders(silent) {
     FOLDERS.push(['archived', '归档']);
   } else FOLDERS = BUILTIN;
   if (!FOLDERS.some(x => x[0] === S.folder)) S.folder = 'all';
+  fillFolderChats();
   if (!silent) { renderFolders(); renderDialogs(); }
 }
 let _unreadT;
@@ -222,17 +233,16 @@ function renderFolders() {
   const cnt = k => S.dialogs.filter(d => folderMatch(d, k) && d.unread && !d.muted).length;
   $('#folders').innerHTML = FOLDERS.map(([k, n]) => { const c = k === 'archived' ? 0 : cnt(k); return `<button class="folder ${S.folder === k ? 'on' : ''}" data-f="${k}">${n}${c ? `<span class="cnt">${c}</span>` : ''}</button>`; }).join('');
 }
+// Same rules as Telegram Desktop's ChatFilter::contains
 function tgMatch(d, f) {
-  if (f.pinned.includes(d.id) || f.include.includes(d.id)) return true;
   if (f.exclude.includes(d.id)) return false;
+  if (f.pinned.includes(d.id) || f.include.includes(d.id)) return true;
+  const flag = d.kind === 'bot' ? f.bots : d.kind === 'user' ? (d.contact ? f.contacts : f.non_contacts) : d.kind === 'group' ? f.groups : d.kind === 'channel' ? f.broadcasts : false;
+  if (!flag) return false;
+  if (f.exclude_muted && d.muted && !(d.mentions && !d.archived)) return false;
+  if (f.exclude_read && !d.unread && !d.mentions && !d.unread_mark) return false;
   if (f.exclude_archived && d.archived) return false;
-  if (f.exclude_muted && d.muted) return false;
-  if (f.exclude_read && !d.unread && !d.mentions) return false;
-  if (d.kind === 'user') return d.contact ? f.contacts : f.non_contacts;
-  if (d.kind === 'bot') return f.bots;
-  if (d.kind === 'group') return f.groups;
-  if (d.kind === 'channel') return f.broadcasts;
-  return false;
+  return true;
 }
 function folderMatch(d, f) {
   if (S.tgFolders && S.tgFolders[f]) return tgMatch(d, S.tgFolders[f]);
@@ -809,7 +819,7 @@ window.onCore = ev => {
     case 'mute': { const dl = S.dialogs.find(x => x.id === d.chat); if (dl) { dl.muted = d.muted; renderDialogs(); renderFolders(); if (S.cur === dl) renderHead(); } break; }
     case 'mute_defaults': API.load_all_dialogs(); break;
     case 'folders': loadFolders(false); break;
-    case 'dialogs_all': mergeDialogs(d, true); renderFolders(); renderDialogs(); if (S.cur) { const c = S.dialogs.find(x => x.id === S.cur.id); if (c) S.cur = c; } break;
+    case 'dialogs_all': mergeDialogs(d, true); fillFolderChats(); renderFolders(); renderDialogs(); if (S.cur) { const c = S.dialogs.find(x => x.id === S.cur.id); if (c) S.cur = c; } break;
     case 'dialogs_all_failed': toast('完整聊天列表加载失败', d.error, 'err'); break;
     case 'update_ready': showUpdBanner(d.version); toast('新版本已下载', `v${d.version}，下次退出自动安装，也可以点左上角立即重启`); break;
     case 'update_progress': { const b = $('#upd-bar'); if (b) b.style.width = (d.p * 100) + '%'; const m = $('#upd-msg'); if (m && d.total) m.textContent = `正在下载… ${fmtSize(d.got)} / ${fmtSize(d.total)}`; break; }
