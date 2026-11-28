@@ -446,8 +446,13 @@ function renderMsgs(toBottom, keepAnchor) {
   const box = $('#msgs'), inner = $('#msgs-inner');
   const oldH = box.scrollHeight, oldTop = box.scrollTop;
   const vis = []; let hidden = 0, collapsed = 0;
+  // an album is several messages sharing grouped_id with the caption on only one: filter the whole album together
+  const gf = new Map();
+  for (const m of S.msgs) if (m.grouped) { const f = filterOf(m); if (f && (!gf.has(m.grouped) || f.action === 'hide')) gf.set(m.grouped, f); }
+  const seenGroup = new Set();
   for (const m of S.msgs) {
-    const f = filterOf(m);
+    const f = (m.grouped && gf.get(m.grouped)) || filterOf(m);
+    if (f && m.grouped && !S.showFiltered) { if (seenGroup.has(m.grouped)) { if (f.action === 'hide') hidden++; continue; } seenGroup.add(m.grouped); }
     if (f && !S.showFiltered) { if (f.action === 'hide') { hidden++; continue; } collapsed++; vis.push({ col: true, m, why: f.why }); continue; }
     vis.push({ m });
   }
@@ -526,10 +531,14 @@ async function openFeed(refresh) {
 }
 function renderFeed() {
   let hidden = 0;
-  const items = feedItems.filter(m => { const f = filterOf(m, 'channel'); if (f && f.action === 'hide') { hidden++; return false; } return true; });
+  const fgf = new Map();
+  for (const m of feedItems) if (m.grouped) { const f = filterOf(m, 'channel'); if (f) fgf.set(m.chat + ':' + m.grouped, f); }
+  const fOf = m => (m.grouped && fgf.get(m.chat + ':' + m.grouped)) || filterOf(m, 'channel');
+  const fSeen = new Set();
+  const items = feedItems.filter(m => { const f = fOf(m); if (f && f.action === 'hide') { hidden++; return false; } if (f && m.grouped) { const k = m.chat + ':' + m.grouped; if (fSeen.has(k)) return false; fSeen.add(k); } return true; });
   $('#feed-sub').textContent = `${new Set(items.map(m => m.chat)).size} 个频道 · ${items.length} 条${hidden ? ' · 已过滤 ' + hidden + ' 条' : ''}`;
   $('#feed-inner').innerHTML = items.map(m => {
-    const md = m.media, key = `${m.chat}:${m.id}`, f = filterOf(m, 'channel');
+    const md = m.media, key = `${m.chat}:${m.id}`, f = fOf(m);
     if (f) return `<div class="collapsed" style="margin:0" data-fopen="${key}">${ICON.eyeOff}已折叠「${esc(m.chat_title)}」的一条 · 命中「${esc(f.why)}」</div>`;
     const img = md && ['photo', 'video', 'gif'].includes(md.kind) ? `<div class="media-box skeleton" data-media="${key}" data-open="${md.kind === 'photo' ? 1 : 0}" data-fallback="">${md.kind !== 'photo' ? `<div class="play">${ICON.play}</div>` : ''}</div>` : '';
     const tag = md && !img && mediaTag(md) ? `<div class="fc-foot">${mediaTag(md)} ${esc(md.name || '')}</div>` : '';

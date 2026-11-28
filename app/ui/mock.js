@@ -23,7 +23,7 @@
       { id: 4, out: true, text: '我刚写了一个，带关键词过滤和防撤回 😎', date: iso(40), sender_id: 1 },
       { id: 5, out: false, text: '这条我发错了，马上撤回', date: iso(35), sender_id: 12, sender: 'Alice', deleted: true },
       { id: 6, out: false, text: '可以开源吗？想看看 https://github.com', date: iso(30), sender_id: 11, sender: '张三', reply_to: 4, edited_count: 2, edit_date: iso(29) },
-      { id: 7, out: false, text: '代开发票，刷单返利', date: iso(25), sender_id: 14, sender: 'spam' },
+      { id: 7, out: false, text: '代开发票，刷单返利', date: iso(25), sender_id: 14, sender: 'spam', grouped: 77, media: { kind: 'photo' } }, { id: 71, out: false, text: '', date: iso(25), sender_id: 14, sender: 'spam', grouped: 77, media: { kind: 'photo' } }, { id: 72, out: false, text: '', date: iso(25), sender_id: 14, sender: 'spam', grouped: 77, media: { kind: 'photo' } },
       { id: 8, out: false, text: '', date: iso(20), sender_id: 12, sender: 'Alice', media: { kind: 'file', name: 'telethon-tips.pdf', size: 2340000 } },
       { id: 9, out: false, text: 'asyncio 那个坑我踩过，run_coroutine_threadsafe 记得加超时', date: iso(15), sender_id: 11, sender: '张三', translated: null },
       { id: 10, out: true, text: '好主意，已经加了 👍', date: iso(14), sender_id: 1 },
