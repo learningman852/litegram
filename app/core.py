@@ -1,6 +1,6 @@
 """LiteGram core: Telethon client running on its own asyncio loop, exposed to the UI."""
 import asyncio, base64, json, os, sqlite3, threading, time, traceback, webbrowser, mimetypes
-from datetime import timezone
+from datetime import timezone, datetime
 
 from telethon import TelegramClient, events, utils, functions, types
 from telethon.errors import SessionPasswordNeededError, PhoneCodeInvalidError, PasswordHashInvalidError
@@ -26,7 +26,7 @@ DEFAULT_CFG = {
     "ghost": {"no_read": False, "no_typing": False, "offline": False},
     "antirecall": True,
     "translate_to": "zh-CN",
-    "theme": "light", "accent": "#3b82f6", "notify": True,
+    "theme": "light", "accent": "#3b82f6", "notify": True, "notify_mentions": True,
 }
 
 
@@ -129,6 +129,8 @@ class Core:
         self._phone = None
         self._qr_task = None
         self._ghost_task = None
+        self.muted = {}  # peer id -> effective mute (peer setting, else account default for its type)
+        self.mute_defaults = {"user": False, "group": False, "channel": False}
 
     # ---------- plumbing ----------
     def _run_loop(self):
@@ -209,7 +211,44 @@ class Core:
 
     async def _after_login(self):
         self.me = await self.client.get_me()
+        await self._load_mute_defaults()
         self._apply_ghost()
+
+    @staticmethod
+    def _is_muted(settings):
+        mu = getattr(settings, "mute_until", None)
+        if mu is None: return None  # follows the account default
+        if isinstance(mu, int): return mu > time.time()
+        if mu.tzinfo is None: mu = mu.replace(tzinfo=timezone.utc)
+        return mu > datetime.now(timezone.utc)
+
+    async def _load_mute_defaults(self):
+        for key, peer in (("user", types.InputNotifyUsers()), ("group", types.InputNotifyChats()), ("channel", types.InputNotifyBroadcasts())):
+            try:
+                st = await self.client(functions.account.GetNotifySettingsRequest(peer=peer))
+                self.mute_defaults[key] = bool(self._is_muted(st))
+            except Exception:
+                pass
+
+    def _mute_kind(self, e):
+        if isinstance(e, types.Channel): return "channel" if e.broadcast else "group"
+        if isinstance(e, types.Chat): return "group"
+        return "user"
+
+    def _effective_mute(self, settings, entity):
+        m = self._is_muted(settings)
+        return self.mute_defaults[self._mute_kind(entity)] if m is None else m
+
+    async def _chat_muted(self, chat_id, chat=None):
+        if chat_id in self.muted: return self.muted[chat_id]
+        try:
+            e = chat or await self._entity(chat_id)
+            st = await self.client(functions.account.GetNotifySettingsRequest(
+                peer=types.InputNotifyPeer(await self.client.get_input_entity(e))))
+            self.muted[chat_id] = self._effective_mute(st, e)
+        except Exception:
+            return False
+        return self.muted[chat_id]
 
     def _me_dict(self):
         if not self.me: return None
@@ -372,10 +411,15 @@ class Core:
                 lt = "你: " + lt
         return {"id": d.id, "title": d.name or _name(e), "kind": kind, "unread": d.unread_count,
                 "mentions": d.unread_mentions_count, "pinned": d.pinned, "archived": d.archived,
-                "muted": bool(d.dialog.notify_settings and d.dialog.notify_settings.mute_until),
+                "muted": self._dialog_muted(d),
                 "last": lt[:120], "date": _dt(d.date), "has_photo": bool(getattr(e, "photo", None)) and not isinstance(getattr(e, "photo", None), (types.UserProfilePhotoEmpty, types.ChatPhotoEmpty)),
                 "username": getattr(e, "username", None), "verified": bool(getattr(e, "verified", False)),
                 "members": getattr(e, "participants_count", None), "online": self._status(e)}
+
+    def _dialog_muted(self, d):
+        m = self._effective_mute(d.dialog.notify_settings, d.entity)
+        self.muted[d.id] = m
+        return m
 
     def _status(self, e):
         s = getattr(e, "status", None)
@@ -627,6 +671,7 @@ class Core:
             await self.client(functions.account.UpdateNotifySettingsRequest(
                 peer=types.InputNotifyPeer(await self.client.get_input_entity(e)),
                 settings=types.InputPeerNotifySettings(mute_until=2**31 - 1 if mute else 0)))
+            self.muted[chat_id] = mute
             return True
         return self.run(go())
 
@@ -659,9 +704,28 @@ class Core:
             if not m.out and self.cfg.get("notify"):
                 try:
                     chat = await ev.get_chat()
+                    if await self._chat_muted(ev.chat_id, chat) and not (m.mentioned and self.cfg.get("notify_mentions", True)):
+                        return
                     self._notify(_name(chat), (d.get("sender") + ": " if ev.is_group and d.get("sender") else "") + (d.get("text") or "[媒体]"), ev.chat_id)
                 except Exception:
                     pass
+
+        @c.on(events.Raw(types.UpdateNotifySettings))
+        async def on_notify_settings(up):
+            p = up.peer
+            if isinstance(p, types.NotifyPeer):
+                pid = utils.get_peer_id(p.peer)
+                e = self.entities.get(pid)
+                kind = self._mute_kind(e) if e else ("user" if isinstance(p.peer, types.PeerUser) else "group")
+                m = self._is_muted(up.notify_settings)
+                self.muted[pid] = self.mute_defaults[kind] if m is None else m
+                self.emit("mute", {"chat": pid, "muted": self.muted[pid]})
+            else:
+                key = {types.NotifyUsers: "user", types.NotifyChats: "group", types.NotifyBroadcasts: "channel"}.get(type(p))
+                if key:
+                    self.mute_defaults[key] = bool(self._is_muted(up.notify_settings))
+                    self.muted.clear()
+                    self.emit("mute_defaults", self.mute_defaults)
 
         @c.on(events.MessageEdited())
         async def on_edit(ev):

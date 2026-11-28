@@ -475,7 +475,7 @@ function drawSet() {
   } else if (setTab === 'look') {
     const ACC = ['#3b82f6', '#8b5cf6', '#10b981', '#f43f5e', '#f59e0b', '#0ea5e9', '#64748b'];
     h = `<h2>外观</h2><p class="desc">深浅色和主题色。</p>
-    <div class="card">${opt('s-dark', '深色模式', '左下角的月亮按钮也能切', draft.theme === 'dark')}${opt('s-notify', '新消息桌面通知', '窗口不在前台时弹 Windows 通知（静音的聊天不弹）', draft.notify)}</div>
+    <div class="card">${opt('s-dark', '深色模式', '左下角的月亮按钮也能切', draft.theme === 'dark')}${opt('s-notify', '新消息桌面通知', '窗口不在前台时弹 Windows 通知；静音设置和手机同步', draft.notify)}${opt('s-notify-at', '静音的聊天里 @我 / 回复我 仍然提醒', '和官方客户端一样；关掉后静音聊天完全不弹', draft.notify_mentions !== false)}</div>
     <h2 style="font-size:15px;margin:18px 0 10px">主题色</h2><div class="swatches">${ACC.map(c => `<div class="sw ${draft.accent === c ? 'on' : ''}" data-acc="${c}" style="background:${c}"></div>`).join('')}</div>`;
   } else if (setTab === 'net') {
     const p = draft.proxy;
@@ -502,7 +502,7 @@ function readSet() {
     $$('[data-ra]').forEach(el => f.rules[el.dataset.ra].action = el.value);
   } else if (setTab === 'ghost') draft.ghost = { no_read: v('s-g-read').checked, no_typing: v('s-g-type').checked, offline: v('s-g-off').checked };
   else if (setTab === 'shield') draft.antirecall = v('s-ar').checked;
-  else if (setTab === 'look') { draft.theme = v('s-dark').checked ? 'dark' : 'light'; draft.notify = v('s-notify').checked; }
+  else if (setTab === 'look') { draft.theme = v('s-dark').checked ? 'dark' : 'light'; draft.notify = v('s-notify').checked; draft.notify_mentions = v('s-notify-at').checked; }
   else if (setTab === 'net') { draft.proxy = { enabled: v('s-px-on').checked, type: v('s-px-type').value, host: v('s-px-host').value.trim(), port: Number(v('s-px-port').value) || 0, user: v('s-px-user').value, password: v('s-px-pass').value }; draft.translate_to = v('s-tl').value; }
 }
 function bindSet(b) {
@@ -565,14 +565,14 @@ window.onCore = ev => {
     }
     case 'status': { const dl = S.dialogs.find(x => x.id === d.user); if (dl) { dl.online = d.online ? '在线' : 'last:' + new Date().toISOString(); if (S.cur === dl) renderHead(); } break; }
     case 'notify': {
-      const dl = S.dialogs.find(x => x.id === d.chat);
-      if (!S.cfg.notify || (dl && dl.muted)) break;
-      const fake = { out: false, text: d.body, sender_id: null };
+      if (!S.cfg.notify) break;
       if (S.cfg.filters.enabled && compiledRules().some(r => r.re ? r.re.test(d.body) : d.body.toLowerCase().includes(r.p))) break;
       if (!document.hasFocus()) API.toast(d.title, d.body);
       else if (!S.cur || S.cur.id !== d.chat) toast(d.title, d.body, '', () => openChat(d.chat));
       break;
     }
+    case 'mute': { const dl = S.dialogs.find(x => x.id === d.chat); if (dl) { dl.muted = d.muted; renderDialogs(); renderFolders(); if (S.cur === dl) renderHead(); } break; }
+    case 'mute_defaults': loadDialogs(); break;
     case 'upload': { let u = $('#upbar'); if (!u) { u = document.createElement('div'); u.id = 'upbar'; u.className = 'upload'; $('.composer').prepend(u); } u.style.width = (d.p * 100) + '%'; if (d.p >= 1) setTimeout(() => u.remove(), 600); break; }
   }
 };
