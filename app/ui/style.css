@@ -217,7 +217,7 @@ mark{background:color-mix(in srgb,var(--warn) 45%,transparent);color:inherit;bor
 .close-x{position:absolute;right:14px;top:14px}
 
 /* context menu */
-.ctx{position:fixed;z-index:60;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-lg);padding:6px;min-width:190px;animation:pop .12s ease}
+.ctx{position:fixed;z-index:95;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-lg);padding:6px;min-width:190px;animation:pop .12s ease}
 .ctx button{width:100%;border:0;background:transparent;display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:8px;cursor:pointer;color:var(--text);font-size:13.5px;text-align:left}
 .ctx button svg{width:16px;height:16px;color:var(--muted)} .ctx button:hover{background:var(--hover)}
 .ctx button.danger{color:var(--danger)} .ctx button.danger svg{color:var(--danger)}
@@ -323,3 +323,17 @@ body.rail-mode .fold-rail{display:flex} body.rail-mode .folders{display:none}
 .player.idle .pl-bar{transform:translateX(-50%) translateY(10px)}
 .player.idle{cursor:none}
 .pl-toast{bottom:96px;background:rgba(20,22,30,.7);backdrop-filter:blur(14px);border-color:rgba(255,255,255,.1)}
+
+.pl-list{position:absolute;right:14px;top:62px;bottom:84px;width:320px;z-index:3;background:rgba(20,22,30,.62);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);border:1px solid rgba(255,255,255,.1);border-radius:18px;display:flex;flex-direction:column;color:#eee;box-shadow:0 20px 60px rgba(0,0,0,.45);animation:slidein .18s ease}
+.pll-head{display:flex;align-items:center;gap:8px;padding:12px 10px 8px 16px} .pll-head b{font-size:14px} .pll-head small{flex:1;color:#aaa;font-size:12px}
+.pll-head .icon-btn{color:#ccc} .pll-head .icon-btn:hover{background:#ffffff1c;color:#fff}
+.pll-items{flex:1;overflow-y:auto;padding:4px 8px 10px}
+.pll-item{display:flex;gap:10px;align-items:center;padding:8px;border-radius:12px;cursor:pointer}
+.pll-item:hover{background:rgba(255,255,255,.08)} .pll-item.on{background:color-mix(in srgb,var(--accent) 35%,transparent)}
+.pll-thumb{width:64px;height:40px;border-radius:7px;background:#ffffff14 center/cover;flex:none;position:relative;display:grid;place-items:center;color:#fff}
+.pll-thumb svg{width:16px;height:16px;opacity:.8}
+.pll-thumb .bar{position:absolute;left:0;bottom:0;height:3px;background:var(--danger);border-radius:0 0 0 7px}
+.pll-t{flex:1;min-width:0} .pll-t b{display:block;font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} .pll-t small{color:#aaa;font-size:11.5px}
+.pll-idx{width:20px;text-align:center;color:#888;font-size:12px;flex:none}
+.player.idle .pl-list{opacity:1}
+.pl-auto{white-space:nowrap;flex:none}

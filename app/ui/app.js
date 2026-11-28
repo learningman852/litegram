@@ -616,6 +616,7 @@ async function playAt(i) {
   $('#pl-sub').textContent = [v.chatTitle, fmtSize(v.size), `${i + 1}/${P.list.length}`].filter(Boolean).join(' · ');
   $('#pl-prev').disabled = i === 0; $('#pl-next').disabled = i === P.list.length - 1;
   vid.src = `${base}/v/${v.chat}/${v.id}`;
+  renderPlaylist();
   vid.playbackRate = Number($('#pl-speed').value);
   const w = P.watch[vkey(v)];
   vid.onloadedmetadata = () => {
@@ -627,6 +628,19 @@ async function playAt(i) {
   };
   vid.onerror = () => plToast(`这个格式浏览器内核播不了（常见于 MKV/HEVC）。<button id="pl-dl2">下载后用本地播放器打开</button>`, 0) || ($('#pl-dl2') && ($('#pl-dl2').onclick = () => download2(v)));
   vid.play().catch(() => {});
+}
+function renderPlaylist() {
+  const box = $('#pll-items'); if (!box || $('#pl-list').classList.contains('hidden')) return;
+  $('#pll-count').textContent = `${P.i + 1} / ${P.list.length}`;
+  box.innerHTML = P.list.map((v, i) => {
+    const w = (P.watch || {})[vkey(v)], pct = w && w.dur ? Math.min(100, w.pos / w.dur * 100) : 0, th = S.media.get(vkey(v));
+    return `<div class="pll-item ${i === P.i ? 'on' : ''}" data-pi="${i}"><span class="pll-idx">${i === P.i ? '▶' : i + 1}</span><div class="pll-thumb" style="${th ? `background-image:url(${th})` : ''}">${th ? '' : ICON.play}${pct ? `<span class="bar" style="width:${w.done ? 100 : pct}%"></span>` : ''}</div><div class="pll-t"><b>${esc(v.title)}</b><small>${[v.duration ? fmtDur(v.duration) : '', fmtSize(v.size), w && w.done ? '已看完' : ''].filter(Boolean).join(' · ')}</small></div></div>`;
+  }).join('');
+  box.querySelector('.pll-item.on')?.scrollIntoView({ block: 'nearest' });
+}
+function togglePlaylist(force) {
+  const el = $('#pl-list'), show = force ?? el.classList.contains('hidden');
+  el.classList.toggle('hidden', !show); if (show) renderPlaylist();
 }
 function saveProgress(done) {
   const vid = $('#pl-video'), v = P.list[P.i]; if (!v || !vid.duration) return;
@@ -662,6 +676,20 @@ function bindPlayer() {
     }
   });
   $('#pl-close').onclick = closePlayer;
+  $('#pl-listbtn').onclick = () => togglePlaylist();
+  $('#pll-close').onclick = () => togglePlaylist(false);
+  $('#pll-items').onclick = e => { const it = e.target.closest('[data-pi]'); if (!it) return; saveProgress(false); playAt(+it.dataset.pi); };
+  pl.addEventListener('contextmenu', e => {
+    if (e.target.closest('#pl-list')) return; e.preventDefault();
+    showCtx(e.clientX, e.clientY, [
+      { icon: 'menu', label: $('#pl-list').classList.contains('hidden') ? '播放列表' : '隐藏播放列表', fn: () => togglePlaylist() },
+      { icon: 'skipBack', label: '上一个', fn: () => $('#pl-prev').click() },
+      { icon: 'skipFwd', label: '下一个', fn: () => $('#pl-next').click() },
+      { icon: 'pip', label: '画中画', fn: () => $('#pl-pip').click() },
+      { icon: 'download', label: '下载这个视频', fn: () => $('#pl-dl').click() },
+      { icon: 'x', label: '关闭播放器', fn: closePlayer },
+    ]);
+  });
   $('#pl-prev').onclick = () => { saveProgress(false); playAt(P.i - 1); };
   $('#pl-next').onclick = () => { saveProgress(false); playAt(P.i + 1); };
   $('#pl-back10').onclick = () => vid.currentTime = Math.max(0, vid.currentTime - 10);
