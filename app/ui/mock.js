@@ -1,0 +1,41 @@
+// Preview-only fake backend, used when the page is opened outside the app with ?mock
+(function () {
+  if (!/[?&]mock/.test(location.search)) return;
+  const now = Date.now(), iso = m => new Date(now - m * 60000).toISOString();
+  const cfg = { api_id: '1', api_hash: 'x', proxy: { enabled: true, type: 'http', host: '127.0.0.1', port: 7890, user: '', password: '' },
+    filters: { enabled: true, rules: [{ pattern: '广告', regex: false, action: 'collapse' }, { pattern: '代开|代充|刷单|博彩', regex: true, action: 'hide' }], blocked_senders: [{ id: 9, name: '刷屏哥' }], hide_blocked: true },
+    ghost: { no_read: true, no_typing: false, offline: false }, antirecall: true, translate_to: 'zh-CN', theme: /dark/.test(location.search) ? 'dark' : 'light', accent: '#3b82f6', notify: true };
+  const dialogs = [
+    { id: 101, title: 'NoBrand 运维通知', kind: 'channel', unread: 3, mentions: 0, pinned: true, muted: false, last: 'Network maintenance on Shanghai–Japan line', date: iso(8), has_photo: false, members: 12873, verified: true },
+    { id: 102, title: '王小明', kind: 'user', unread: 2, mentions: 0, pinned: true, muted: false, last: '晚上一起吃火锅？', date: iso(3), has_photo: false, online: '在线' },
+    { id: 103, title: 'Python 中文社区', kind: 'group', unread: 128, mentions: 1, pinned: false, muted: true, last: '张三: asyncio 那个坑我踩过', date: iso(15), has_photo: false, members: 48210 },
+    { id: 104, title: '羊毛雷达', kind: 'bot', unread: 0, mentions: 0, pinned: false, muted: false, last: '今日精选 12 条已推送', date: iso(80), has_photo: false },
+    { id: 105, title: 'Linux 爱好者', kind: 'group', unread: 0, mentions: 0, pinned: false, muted: false, last: '你: 已解决，谢谢', date: iso(300), has_photo: false, members: 9021 },
+    { id: 106, title: 'Hacker News 中文', kind: 'channel', unread: 17, mentions: 0, pinned: false, muted: false, last: '[图片] 本周最热：Rust 2026 路线图', date: iso(1500), has_photo: false, members: 220330 },
+    { id: 107, title: '李华', kind: 'user', unread: 0, mentions: 0, pinned: false, muted: false, last: '你: 文件收到了', date: iso(3000), has_photo: false, online: 'last:' + iso(40) },
+    { id: 108, title: 'Telegram', kind: 'user', unread: 0, mentions: 0, pinned: false, muted: false, last: '登录码：*****', date: iso(9000), has_photo: false, verified: true },
+  ];
+  const msgs = {
+    103: [
+      { id: 1, out: false, text: '有人用过 Telethon 写客户端吗？', date: iso(60), sender_id: 11, sender: '张三' },
+      { id: 2, out: false, text: '用过，配合 asyncio 很顺手', date: iso(58), sender_id: 12, sender: 'Alice' },
+      { id: 3, out: false, text: '【广告】高价收 U，秒到账，联系 @xxx', date: iso(50), sender_id: 13, sender: '推广小号' },
+      { id: 4, out: true, text: '我刚写了一个，带关键词过滤和防撤回 😎', date: iso(40), sender_id: 1 },
+      { id: 5, out: false, text: '这条我发错了，马上撤回', date: iso(35), sender_id: 12, sender: 'Alice', deleted: true },
+      { id: 6, out: false, text: '可以开源吗？想看看 https://github.com', date: iso(30), sender_id: 11, sender: '张三', reply_to: 4, edited_count: 2, edit_date: iso(29) },
+      { id: 7, out: false, text: '代开发票，刷单返利', date: iso(25), sender_id: 14, sender: 'spam' },
+      { id: 8, out: false, text: '', date: iso(20), sender_id: 12, sender: 'Alice', media: { kind: 'file', name: 'telethon-tips.pdf', size: 2340000 } },
+      { id: 9, out: false, text: 'asyncio 那个坑我踩过，run_coroutine_threadsafe 记得加超时', date: iso(15), sender_id: 11, sender: '张三', translated: null },
+      { id: 10, out: true, text: '好主意，已经加了 👍', date: iso(14), sender_id: 1 },
+    ],
+  };
+  const ok = d => Promise.resolve({ ok: true, data: d });
+  window.MOCK_API = {
+    get_state: () => ok({ cfg, has_api: !/auth/.test(location.search), session: true }),
+    connect: () => ok({ authorized: true, me: { id: 1, name: '小冯', username: 'xiaofeng', phone: '86133' } }),
+    get_dialogs: a => ok(a ? [] : dialogs), get_messages: (id) => ok(msgs[id] || msgs[103]), avatar: () => ok(null), media: () => ok(null),
+    mark_read: () => ok('ghost'), save_config: () => ok({ reconnect: false }), chat_info: id => ok({ id, raw_id: id, username: 'pythoncn', about: 'Python 中文交流群，禁止广告', members: 48210 }),
+    typing: () => ok(true), send: (c, t) => ok({ id: Date.now(), out: true, text: t, date: new Date().toISOString() }), start_qr: () => ok({ svg: '<svg></svg>' }),
+    edit_history: () => ok([{ text: '可以开源吗', date: iso(30) }, { text: '可以开源吗？想看看', date: iso(29.5) }]), translate: t => ok('（译文）' + t), toast: () => ok(true), open_url: () => ok(true),
+  };
+})();

@@ -1,0 +1,663 @@
+'use strict';
+// ---------- helpers ----------
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const COLORS = [['#ff885e', '#ff516a'], ['#ffcd6a', '#ffa85c'], ['#82b1ff', '#665fff'], ['#a0de7e', '#54cb68'], ['#53edd6', '#28c9b7'], ['#72d5fd', '#2a9ef1'], ['#e0a2f3', '#d669ed']];
+const grad = id => { const c = COLORS[Math.abs(Number(String(id).slice(-6))) % 7]; return `linear-gradient(135deg,${c[0]},${c[1]})`; };
+const nameColor = id => COLORS[Math.abs(Number(String(id).slice(-6))) % 7][1];
+const initials = t => { const s = String(t || '?').trim(); const c = [...s][0] || '?'; if (/[\u3400-\u9fff\uac00-\ud7af\u3040-\u30ff]/.test(c) || /\p{Extended_Pictographic}/u.test(c)) return c; const w = s.split(/\s+/).filter(x => /^[\p{L}\p{N}]/u.test(x)); return ((w[0] || s)[0] + (w[1] ? w[1][0] : '')).toUpperCase(); };
+const fmtSize = b => !b ? '' : b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(1) + ' KB' : b < 1073741824 ? (b / 1048576).toFixed(1) + ' MB' : (b / 1073741824).toFixed(2) + ' GB';
+const fmtDur = s => s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '';
+const pad = n => String(n).padStart(2, '0');
+const hm = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function dlgTime(iso) {
+  if (!iso) return ''; const d = new Date(iso), now = new Date();
+  if (d.toDateString() === now.toDateString()) return hm(d);
+  const diff = (now - d) / 86400000;
+  if (diff < 6) return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()];
+  return d.getFullYear() === now.getFullYear() ? `${d.getMonth() + 1}/${d.getDate()}` : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+}
+function dayLabel(d) {
+  const now = new Date(), y = new Date(now - 86400000);
+  if (d.toDateString() === now.toDateString()) return '今天';
+  if (d.toDateString() === y.toDateString()) return '昨天';
+  return d.getFullYear() === now.getFullYear() ? `${d.getMonth() + 1}月${d.getDate()}日` : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+}
+function lastSeen(s) {
+  if (!s) return ''; if (!s.startsWith('last:')) return s;
+  const d = new Date(s.slice(5)), m = (Date.now() - d) / 60000;
+  if (m < 60) return `${Math.max(1, Math.round(m))} 分钟前在线`;
+  if (m < 1440) return `${Math.round(m / 60)} 小时前在线`;
+  return `${dlgTime(s.slice(5))} 在线`;
+}
+function toast(title, body = '', kind = '', onclick) {
+  const el = document.createElement('div'); el.className = 'toast ' + kind;
+  el.innerHTML = `<b>${esc(title)}</b>${esc(body)}`; el.onclick = () => { el.remove(); onclick && onclick(); };
+  $('#toasts').appendChild(el); setTimeout(() => el.remove(), kind === 'err' ? 6000 : 4000);
+}
+let API;
+async function call(name, ...args) {
+  const r = await API[name](...args);
+  if (!r || !r.ok) throw new Error(r ? r.error : '无响应');
+  return r.data;
+}
+async function tryCall(name, ...args) { try { return await call(name, ...args); } catch (e) { toast('出错了', e.message, 'err'); return undefined; } }
+function linkify(text, ents, hl) {
+  let s = esc(text);
+  s = s.replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"）。，])/g, '<a data-url="$1">$1</a>')
+    .replace(/(^|[\s(])@([a-zA-Z][\w]{3,31})/g, '$1<a data-user="$2">@$2</a>')
+    .replace(/(^|\s)#([\p{L}\w]+)/gu, '$1<a data-tag="$2">#$2</a>');
+  if (ents) for (const e of ents) if (e.u && e.t === 'MessageEntityTextUrl') {
+    const piece = esc(text.substr(e.o, e.l));
+    if (piece) s = s.replace(piece, `<a data-url="${esc(e.u)}">${piece}</a>`);
+  }
+  if (hl) { const re = new RegExp('(' + hl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi'); s = s.replace(/(^|>)([^<]+)(?=<|$)/g, (m, a, b) => a + b.replace(re, '<mark>$1</mark>')); }
+  return s;
+}
+
+// ---------- state ----------
+const S = {
+  cfg: null, me: null, dialogs: [], folder: 'all', query: '', globalRes: null,
+  cur: null, msgs: [], loadingOld: false, noMore: false, reply: null, editing: null,
+  showFiltered: false, avatars: new Map(), media: new Map(), typing: new Map(), unseen: 0, findQ: '',
+};
+const FOLDERS = [['all', '全部'], ['unread', '未读'], ['user', '私聊'], ['group', '群组'], ['channel', '频道'], ['bot', '机器人'], ['archived', '归档']];
+
+// ---------- avatars & media (lazy) ----------
+const avQueue = []; let avBusy = 0;
+function avatarHTML(id, title, size = '', hasPhoto = true, online = false) {
+  const cached = S.avatars.get(id);
+  const bg = cached ? `background-image:url(${cached})` : `background:${grad(id)}`;
+  return `<div class="avatar ${size}" data-av="${id}" data-ph="${hasPhoto ? 1 : 0}" style="${bg}">${cached ? '' : esc(initials(title))}${online ? '<i class="dot"></i>' : ''}</div>`;
+}
+const avObs = new IntersectionObserver(es => es.forEach(e => {
+  if (!e.isIntersecting) return; avObs.unobserve(e.target);
+  const id = e.target.dataset.av; if (S.avatars.has(id) || e.target.dataset.ph === '0') return;
+  avQueue.push(id); pumpAv();
+}), { rootMargin: '200px' });
+async function pumpAv() {
+  while (avBusy < 4 && avQueue.length) {
+    const id = avQueue.shift(); if (S.avatars.has(id)) continue; avBusy++;
+    API.avatar(Number(id)).then(r => {
+      S.avatars.set(id, r && r.ok ? r.data : null);
+      if (r && r.ok && r.data) $$(`[data-av="${id}"]`).forEach(el => { el.style.background = ''; el.style.backgroundImage = `url(${r.data})`; el.style.backgroundSize = 'cover'; el.firstChild && el.firstChild.nodeType === 3 && el.firstChild.remove(); });
+    }).finally(() => { avBusy--; pumpAv(); });
+  }
+}
+function observeAvatars(root) { $$('[data-av]', root).forEach(el => { if (!S.avatars.has(el.dataset.av)) avObs.observe(el); }); }
+const mObs = new IntersectionObserver(es => es.forEach(e => {
+  if (!e.isIntersecting) return; mObs.unobserve(e.target); loadMedia(e.target);
+}), { rootMargin: '400px' });
+async function loadMedia(box) {
+  const key = box.dataset.media; const [chat, id] = key.split(':').map(Number);
+  let url = S.media.get(key);
+  if (url === undefined) { const r = await API.media(chat, id); url = r && r.ok ? r.data : null; S.media.set(key, url); }
+  if (!url) { box.classList.remove('skeleton'); box.innerHTML = box.dataset.fallback || ''; return; }
+  const keep = box.querySelector('.play');
+  box.classList.remove('skeleton'); box.style.minHeight = ''; box.innerHTML = `<img src="${url}">`; if (keep) box.appendChild(keep);
+}
+
+// ---------- boot ----------
+function hydrateIcons(root = document.body) { root.innerHTML = root.innerHTML.replace(/\$\{ICON\.(\w+)\}/g, (m, k) => ICON[k] || ''); }
+window.addEventListener('DOMContentLoaded', () => {
+  hydrateIcons($('#app'));
+  const start = () => { API = window.pywebview ? window.pywebview.api : window.MOCK_API; boot(); };
+  if (window.pywebview && window.pywebview.api) start();
+  else { window.addEventListener('pywebviewready', start); setTimeout(() => { if (!API && window.MOCK_API) start(); }, 800); }
+});
+async function boot() {
+  const st = await call('get_state');
+  S.cfg = st.cfg; applyTheme();
+  bindStatic();
+  if (!st.has_api) return showAuth('api');
+  showAuth('connecting');
+  await connectFlow();
+}
+function applyTheme() {
+  document.documentElement.dataset.theme = S.cfg.theme;
+  document.documentElement.style.setProperty('--accent', S.cfg.accent);
+  const a2 = { '#3b82f6': '#6366f1', '#10b981': '#06b6d4', '#f43f5e': '#f97316', '#8b5cf6': '#ec4899', '#f59e0b': '#ef4444', '#0ea5e9': '#22c55e', '#64748b': '#334155' }[S.cfg.accent] || S.cfg.accent;
+  document.documentElement.style.setProperty('--accent-2', a2);
+  const b = $('#btn-theme'); if (b) b.innerHTML = S.cfg.theme === 'dark' ? ICON.sun : ICON.moon;
+}
+
+// ---------- auth ----------
+function showAuth(step) {
+  $('#auth').classList.remove('hidden'); $('#main').classList.add('hidden');
+  $('#auth-err').classList.add('hidden');
+  $('#step-api').classList.toggle('hidden', step !== 'api');
+  $('#step-login').classList.toggle('hidden', step !== 'login');
+  if (step === 'api') {
+    const p = S.cfg.proxy;
+    $('#f-api-id').value = S.cfg.api_id || ''; $('#f-api-hash').value = S.cfg.api_hash || '';
+    $('#f-px-on').checked = !!p.enabled; $('#f-px-type').value = p.type; $('#f-px-host').value = p.host; $('#f-px-port').value = p.port;
+  }
+  if (step === 'connecting') { $('#step-api').classList.add('hidden'); }
+}
+function authErr(msg) { const e = $('#auth-err'); e.textContent = msg; e.classList.remove('hidden'); }
+async function connectFlow() {
+  try {
+    const r = await call('connect');
+    if (r.authorized) { S.me = r.me; return enterMain(); }
+    showAuth('login'); startQR();
+  } catch (e) {
+    showAuth('api'); authErr('连不上 Telegram：' + e.message + '。检查代理是否开着、端口对不对。');
+  }
+}
+async function startQR() {
+  $('#qr-img').classList.add('skeleton'); $('#qr-img').innerHTML = '';
+  try { const r = await call('start_qr'); $('#qr-img').classList.remove('skeleton'); $('#qr-img').innerHTML = r.svg; }
+  catch (e) { authErr(e.message); }
+}
+function needPassword() { $$('.lt').forEach(x => x.classList.add('hidden')); $('.tabs-mini').classList.add('hidden'); $('#pw-box').classList.remove('hidden'); $('#f-pw').focus(); }
+
+// ---------- main ----------
+async function enterMain() {
+  $('#auth').classList.add('hidden'); $('#main').classList.remove('hidden');
+  renderMe(); renderFolders();
+  $('#dlg-list').innerHTML = Array(9).fill('<div class="dlg"><div class="avatar skeleton"></div><div class="d-body"><div class="skeleton" style="height:12px;width:60%;border-radius:6px"></div><div class="skeleton" style="height:10px;width:85%;border-radius:6px;margin-top:8px"></div></div></div>').join('');
+  await loadDialogs();
+}
+function renderMe() {
+  const m = S.me || {};
+  $('#me-box').innerHTML = `${avatarHTML(m.id, m.name, 'sm')}<div style="min-width:0"><div class="nm">${esc(m.name)}</div><div class="sub">${m.username ? '@' + esc(m.username) : '+' + esc(m.phone || '')}</div></div>`;
+  observeAvatars($('#me-box'));
+}
+async function loadDialogs() {
+  const [a, b] = await Promise.all([call('get_dialogs', false).catch(e => (toast('加载聊天失败', e.message, 'err'), [])), call('get_dialogs', true).catch(() => [])]);
+  b.forEach(d => d.archived = true);
+  S.dialogs = [...a, ...b]; renderFolders(); renderDialogs();
+}
+function renderFolders() {
+  const cnt = k => S.dialogs.filter(d => folderMatch(d, k) && d.unread && !d.muted).length;
+  $('#folders').innerHTML = FOLDERS.map(([k, n]) => { const c = k === 'all' || k === 'archived' ? 0 : cnt(k); return `<button class="folder ${S.folder === k ? 'on' : ''}" data-f="${k}">${n}${c ? `<span class="cnt">${c}</span>` : ''}</button>`; }).join('');
+}
+function folderMatch(d, f) {
+  if (f === 'archived') return d.archived;
+  if (d.archived) return false;
+  if (f === 'all') return true; if (f === 'unread') return d.unread > 0 || d.mentions > 0;
+  return d.kind === f;
+}
+const KIND_ICO = { group: 'users', channel: 'megaphone', bot: 'bot' };
+function dialogHTML(d) {
+  const on = S.cur && S.cur.id === d.id;
+  const typing = S.typing.get(d.id);
+  return `<div class="dlg ${on ? 'on' : ''}" data-id="${d.id}">
+    ${avatarHTML(d.id, d.title, '', d.has_photo, d.online === '在线')}
+    <div class="d-body"><div class="d-top"><div class="d-title">${KIND_ICO[d.kind] ? `<span class="d-ico">${ICON[KIND_ICO[d.kind]]}</span>` : ''}<span style="overflow:hidden;text-overflow:ellipsis">${esc(d.title)}</span>${d.verified ? `<span class="verified">${ICON.verified}</span>` : ''}${d.muted ? `<span class="d-ico">${ICON.bellOff}</span>` : ''}</div><span class="d-time">${dlgTime(d.date)}</span></div>
+    <div class="d-bot"><div class="d-last">${typing ? '<span style="color:var(--accent)">正在输入…</span>' : esc(d.last)}</div>${d.mentions ? '<span class="badge at">@</span>' : ''}${d.unread ? `<span class="badge ${d.muted ? 'muted' : ''}">${d.unread > 999 ? '999+' : d.unread}</span>` : d.pinned ? `<span class="d-ico">${ICON.pin}</span>` : ''}</div></div></div>`;
+}
+function renderDialogs() {
+  const q = S.query.trim().toLowerCase();
+  let list = S.dialogs.filter(d => folderMatch(d, S.folder) || (q && true));
+  if (q) list = S.dialogs.filter(d => d.title.toLowerCase().includes(q) || (d.username || '').toLowerCase().includes(q));
+  list.sort((a, b) => (b.pinned - a.pinned) || (new Date(b.date) - new Date(a.date)));
+  let html = list.map(dialogHTML).join('');
+  if (S.globalRes) html += `<div class="list-head">全网搜索</div>` + (S.globalRes.length ? S.globalRes.map(r => `<div class="dlg" data-gid="${r.id}">${avatarHTML(r.id, r.title)}<div class="d-body"><div class="d-title">${esc(r.title)}</div><div class="d-last">${r.username ? '@' + esc(r.username) : ''}${r.members ? ' · ' + r.members + ' 人' : ''}</div></div></div>`).join('') : '<div class="list-head" style="font-weight:400">没找到</div>');
+  if (!html) html = `<div class="empty" style="padding:40px 10px"><p class="muted">这里空空的</p></div>`;
+  $('#dlg-list').innerHTML = html; observeAvatars($('#dlg-list'));
+}
+function upsertDialog(chatId, msg) {
+  let d = S.dialogs.find(x => x.id === chatId);
+  if (!d) { loadDialogs(); return; }
+  if (msg) {
+    let t = msg.service ? msg.text : ((mediaTag(msg.media) + ' ' + (msg.text || '')).trim());
+    if (d.kind === 'group' && !msg.out && msg.sender) t = msg.sender + ': ' + t; else if (msg.out && d.kind !== 'channel') t = '你: ' + t;
+    d.last = t.slice(0, 120); d.date = msg.date;
+    if (!msg.out && !(S.cur && S.cur.id === chatId && document.hasFocus())) d.unread++;
+  }
+  renderDialogs(); renderFolders();
+}
+const mediaTag = m => !m ? '' : ({ photo: '[图片]', sticker: '[贴纸]', video: '[视频]', voice: '[语音]', file: '[文件]', gif: '[GIF]', audio: '[音乐]', round: '[视频消息]', poll: '[投票]', geo: '[位置]', contact: '[名片]' }[m.kind] || '');
+
+// ---------- open chat ----------
+async function openChat(id) {
+  const d = S.dialogs.find(x => x.id === id) || (S.globalRes || []).find(x => x.id === id);
+  if (!d) return;
+  S.cur = d; S.msgs = []; S.noMore = false; S.reply = null; S.editing = null; S.showFiltered = false; S.unseen = 0; S.findQ = '';
+  $('#empty').classList.add('hidden'); $('#chat-view').classList.remove('hidden'); $('#find-bar').classList.add('hidden');
+  $('#reply-bar').classList.add('hidden'); $('#info-panel').classList.add('hidden');
+  renderHead(); renderDialogs();
+  const ro = d.kind === 'channel';
+  $('.comp-row').classList.toggle('hidden', ro); $('#readonly').classList.toggle('hidden', !ro);
+  $('#msgs-inner').innerHTML = '<div class="day skeleton" style="width:90px;height:22px"></div>';
+  const ms = await tryCall('get_messages', id, 0, 50);
+  if (!S.cur || S.cur.id !== id) return;
+  S.msgs = ms || []; renderMsgs(true);
+  if (d.unread || d.mentions) { const r = await API.mark_read(id); if (r && r.ok && r.data !== 'ghost') { d.unread = 0; d.mentions = 0; renderDialogs(); renderFolders(); } }
+  if (!ro) $('#input').focus();
+}
+function renderHead() {
+  const d = S.cur; if (!d) return;
+  const typing = S.typing.get(d.id);
+  let sub = d.kind === 'user' ? lastSeen(d.online) || '' : d.kind === 'bot' ? '机器人' : d.members ? `${d.members.toLocaleString()} ${d.kind === 'channel' ? '订阅者' : '成员'}` : d.kind === 'channel' ? '频道' : '群组';
+  $('#ch-left').innerHTML = `${avatarHTML(d.id, d.title, 'sm', d.has_photo)}<div style="min-width:0"><div class="ch-title">${esc(d.title)}${d.verified ? `<span class="verified">${ICON.verified}</span>` : ''}</div><div class="ch-sub ${typing || d.online === '在线' ? 'live' : ''}">${typing ? '正在输入…' : esc(sub)}</div></div>`;
+  $('#btn-mute').innerHTML = d.muted ? ICON.bellOff : ICON.bell; $('#btn-mute').title = d.muted ? '取消静音' : '静音';
+  observeAvatars($('#ch-left'));
+}
+
+// ---------- filtering ----------
+let _rx = null, _rxKey = '';
+function compiledRules() {
+  const f = S.cfg.filters, key = JSON.stringify(f.rules);
+  if (key !== _rxKey) {
+    _rxKey = key;
+    _rx = f.rules.filter(r => r.pattern).map(r => { try { return { re: r.regex ? new RegExp(r.pattern, 'i') : null, p: r.pattern.toLowerCase(), action: r.action, raw: r.pattern }; } catch { return null; } }).filter(Boolean);
+  }
+  return _rx;
+}
+function filterOf(m) {
+  const f = S.cfg.filters; if (!f.enabled || m.out || m.service) return null;
+  if (f.hide_blocked && m.sender_id && f.blocked_senders.some(b => b.id === m.sender_id)) return { action: 'hide', why: '已屏蔽的人' };
+  if (S.cur && S.cur.kind === 'user') return null;
+  const hay = (m.text || '') + ' ' + (m.media && m.media.title ? m.media.title + ' ' + (m.media.desc || '') : '') + ' ' + (m.buttons || []).flat().map(b => b.text).join(' ');
+  const low = hay.toLowerCase();
+  for (const r of compiledRules()) if (r.re ? r.re.test(hay) : low.includes(r.p)) return { action: r.action, why: r.raw };
+  return null;
+}
+
+// ---------- messages ----------
+function msgHTML(m, prev, next) {
+  const chat = S.cur, isGroup = chat.kind === 'group';
+  if (m.service) return `<div class="svc">${esc(m.text)}</div>`;
+  const same = (a, b) => a && b && !a.service && !b.service && a.sender_id === b.sender_id && a.out === b.out && Math.abs(new Date(a.date) - new Date(b.date)) < 300000 && new Date(a.date).toDateString() === new Date(b.date).toDateString();
+  const first = !same(prev, m), last = !same(m, next);
+  const showName = isGroup && !m.out && first;
+  const md = m.media; const onlyMedia = md && ['photo', 'gif', 'video', 'round'].includes(md.kind) && !m.text;
+  let inner = '';
+  if (showName) inner += `<div class="sname" style="color:${nameColor(m.sender_id)}" data-sender="${m.sender_id}">${esc(m.sender)}</div>`;
+  if (m.fwd) inner += `<div class="fwd">转发自 <b>${esc(m.fwd)}</b></div>`;
+  if (m.reply_to) { const r = S.msgs.find(x => x.id === m.reply_to); inner += `<div class="rq" data-jump="${m.reply_to}"><div><b>${esc(r ? (r.out ? '你' : r.sender || chat.title) : '回复')}</b><span>${esc(r ? (mediaTag(r.media) + ' ' + (r.text || '')).trim() : '一条较早的消息')}</span></div></div>`; }
+  const key = `${chat.id}:${m.id}`;
+  if (md) {
+    if (md.kind === 'photo' || md.kind === 'gif' || md.kind === 'video' || md.kind === 'round')
+      inner += `<div class="media-box skeleton" data-media="${key}" data-open="${md.kind === 'photo' ? 1 : 0}" data-fallback="${esc(`<div class='muted small' style='padding:20px'>${mediaTag(md)}</div>`)}">${md.kind !== 'photo' ? `<div class="play" data-dl="${m.id}">${ICON.play}</div>` : ''}</div>`;
+    else if (md.kind === 'sticker') inner += md.static ? `<div class="media-box stk skeleton" data-media="${key}" style="background:transparent;min-width:0" data-fallback="<span style='font-size:64px'>${esc(md.emoji)}</span>"></div>` : `<span style="font-size:64px;line-height:1.1">${esc(md.emoji || '🎭')}</span>`;
+    else if (['file', 'audio', 'voice'].includes(md.kind)) {
+      const ico = md.kind === 'audio' ? ICON.music : md.kind === 'voice' ? ICON.mic : ICON.file;
+      const nm = md.kind === 'voice' ? '语音消息' : md.name || '文件';
+      const sub = md.kind === 'voice' ? fmtDur(md.duration) : [md.performer, fmtSize(md.size)].filter(Boolean).join(' · ');
+      inner += `<div class="filebox" data-dl="${m.id}"><div class="fb-ico">${ico}</div><div><div class="fb-name">${esc(nm)}</div><div class="fb-sub">${esc(sub)} · 点击下载</div></div></div>`;
+    } else if (md.kind === 'geo') inner += `<div class="filebox" data-url="https://maps.google.com/?q=${md.lat},${md.long}"><div class="fb-ico">${ICON.map}</div><div><div class="fb-name">位置</div><div class="fb-sub">${md.lat.toFixed(4)}, ${md.long.toFixed(4)}</div></div></div>`;
+    else if (md.kind === 'poll') inner += `<div class="filebox"><div class="fb-ico">${ICON.filter}</div><div><div class="fb-name">${esc(md.q)}</div><div class="fb-sub">投票（请在手机上参与）</div></div></div>`;
+    else if (md.kind === 'contact') inner += `<div class="filebox"><div class="fb-ico">${ICON.user}</div><div><div class="fb-name">${esc(md.name)}</div><div class="fb-sub">${esc(md.phone)}</div></div></div>`;
+  }
+  if (m.text) inner += `<div class="text">${linkify(m.text, m.entities, S.findQ)}</div>`;
+  if (md && md.kind === 'webpage') inner += `<div class="webp" data-url="${esc(md.url)}"><b>${esc(md.site || md.title || '')}</b>${md.site && md.title ? `<div style="font-weight:600">${esc(md.title)}</div>` : ''}<p>${esc(md.desc)}</p></div>`;
+  if (m.translated) inner += `<div class="tr"><b>译文</b>${esc(m.translated)}</div>`;
+  const metaBits = [];
+  if (m.deleted) metaBits.push('<span class="del-tag">已撤回</span>');
+  if (m.edited_count) metaBits.push(`<span class="ed" data-hist="${m.id}">已编辑×${m.edited_count}</span>`); else if (m.edit_date) metaBits.push('已编辑');
+  if (m.views) metaBits.push(`${m.views >= 10000 ? (m.views / 10000).toFixed(1) + '万' : m.views} 次`);
+  metaBits.push(hm(new Date(m.date)));
+  inner += `<span class="meta">${metaBits.join('')}</span>`;
+  if (m.buttons && m.buttons.length) inner += `<div class="kb">${m.buttons.map(r => `<div class="kb-row">${r.map(b => `<button ${b.url ? `data-url="${esc(b.url)}"` : 'disabled'}>${esc(b.text)}</button>`).join('')}</div>`).join('')}</div>`;
+  const av = isGroup && !m.out ? avatarHTML(m.sender_id, m.sender, 'sm') : '';
+  const cls = ['bubble', onlyMedia ? 'media-only' : '', md && md.kind === 'sticker' ? 'sticker' : '', m.deleted ? 'deleted' : ''].join(' ');
+  return `<div class="mrow ${m.out ? 'out' : ''} ${first ? 'first' : ''} ${last ? 'last' : ''}" data-mid="${m.id}">${av}<div class="${cls}">${inner}</div></div>`;
+}
+function renderMsgs(toBottom, keepAnchor) {
+  const box = $('#msgs'), inner = $('#msgs-inner');
+  const oldH = box.scrollHeight, oldTop = box.scrollTop;
+  const vis = []; let hidden = 0, collapsed = 0;
+  for (const m of S.msgs) {
+    const f = filterOf(m);
+    if (f && !S.showFiltered) { if (f.action === 'hide') { hidden++; continue; } collapsed++; vis.push({ col: true, m, why: f.why }); continue; }
+    vis.push({ m });
+  }
+  let html = '', lastDay = '';
+  vis.forEach((v, i) => {
+    const d = new Date(v.m.date).toDateString();
+    if (d !== lastDay) { html += `<div class="day">${dayLabel(new Date(v.m.date))}</div>`; lastDay = d; }
+    if (v.col) { html += `<div class="collapsed" data-uncol="${v.m.id}">${ICON.eyeOff}已折叠 ${esc(v.m.sender || '')} 的一条消息 · 命中「${esc(v.why)}」</div>`; return; }
+    const p = vis[i - 1], n = vis[i + 1];
+    html += msgHTML(v.m, p && !p.col ? p.m : null, n && !n.col ? n.m : null);
+  });
+  if (S.noMore && S.msgs.length) html = '<div class="svc">— 到顶了 —</div>' + html;
+  inner.innerHTML = html;
+  const fb = $('#filter-bar'), n = hidden + collapsed;
+  if (n || S.showFiltered) { fb.classList.remove('hidden'); fb.innerHTML = `${ICON.filter}<span>${S.showFiltered ? '正在显示被过滤的消息' : `已过滤 ${hidden ? hidden + ' 条隐藏' : ''}${hidden && collapsed ? '，' : ''}${collapsed ? collapsed + ' 条折叠' : ''}`}</span><a id="toggle-filtered">${S.showFiltered ? '恢复过滤' : '全部显示'}</a>`; }
+  else fb.classList.add('hidden');
+  observeAvatars(inner); $$('[data-media]', inner).forEach(b => { if (S.media.has(b.dataset.media)) loadMedia(b); else mObs.observe(b); });
+  if (toBottom) box.scrollTop = box.scrollHeight;
+  else if (keepAnchor) box.scrollTop = box.scrollHeight - oldH + oldTop;
+  else box.scrollTop = oldTop;
+}
+async function loadOlder() {
+  if (S.loadingOld || S.noMore || !S.cur || !S.msgs.length) return;
+  S.loadingOld = true; const id = S.cur.id;
+  const oldest = S.msgs.find(m => !m.deleted)?.id || S.msgs[0].id;
+  const ms = await tryCall('get_messages', id, oldest, 50);
+  S.loadingOld = false;
+  if (!S.cur || S.cur.id !== id || !ms) return;
+  if (!ms.length) { S.noMore = true; renderMsgs(false, true); return; }
+  const have = new Set(S.msgs.map(m => m.id));
+  S.msgs = [...ms.filter(m => !have.has(m.id)), ...S.msgs].sort((a, b) => a.id - b.id);
+  renderMsgs(false, true);
+}
+function nearBottom() { const b = $('#msgs'); return b.scrollHeight - b.scrollTop - b.clientHeight < 160; }
+function jumpTo(id) {
+  const el = $(`[data-mid="${id}"] .bubble`);
+  if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
+  else toast('这条消息还没加载', '往上翻一翻再试');
+}
+
+// ---------- send ----------
+async function doSend() {
+  const ta = $('#input'), text = ta.value.trim(); if (!text || !S.cur) return;
+  const id = S.cur.id;
+  if (S.editing) {
+    const mid = S.editing; S.editing = null; ta.value = ''; autoGrow(); $('#reply-bar').classList.add('hidden');
+    const m = await tryCall('edit', id, mid, text); if (m) { const i = S.msgs.findIndex(x => x.id === mid); if (i >= 0) S.msgs[i] = { ...S.msgs[i], ...m, edited_count: (S.msgs[i].edited_count || 0) + 1 }; renderMsgs(); }
+    return;
+  }
+  const reply = S.reply; S.reply = null; $('#reply-bar').classList.add('hidden');
+  ta.value = ''; autoGrow();
+  const m = await tryCall('send', id, text, reply);
+  if (m && S.cur && S.cur.id === id && !S.msgs.some(x => x.id === m.id)) { S.msgs.push(m); renderMsgs(true); upsertDialog(id, m); }
+}
+function autoGrow() { const ta = $('#input'); ta.style.height = 'auto'; ta.style.height = Math.min(180, ta.scrollHeight) + 'px'; }
+let lastTyping = 0;
+function setReply(m, editing) {
+  S.reply = editing ? null : m.id; S.editing = editing ? m.id : null;
+  $('#rb-title').textContent = editing ? '编辑消息' : '回复 ' + (m.out ? '自己' : m.sender || S.cur.title);
+  $('#rb-text').textContent = (mediaTag(m.media) + ' ' + (m.text || '')).trim();
+  $('#reply-bar').classList.remove('hidden');
+  if (editing) { $('#input').value = m.text || ''; autoGrow(); }
+  $('#input').focus();
+}
+
+// ---------- context menu ----------
+function showCtx(x, y, items) {
+  const c = $('#ctx');
+  c.innerHTML = items.map((it, i) => it === '-' ? '<hr>' : `<button data-i="${i}" class="${it.danger ? 'danger' : ''}">${ICON[it.icon] || ''}${esc(it.label)}</button>`).join('');
+  c.classList.remove('hidden');
+  const r = c.getBoundingClientRect();
+  c.style.left = Math.min(x, innerWidth - r.width - 8) + 'px'; c.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
+  c.onclick = e => { const b = e.target.closest('button'); if (!b) return; c.classList.add('hidden'); items[b.dataset.i].fn(); };
+}
+function msgCtx(e, m) {
+  e.preventDefault();
+  const sel = String(getSelection() || '').trim();
+  const items = [];
+  if (S.cur.kind !== 'channel') items.push({ icon: 'reply', label: '回复', fn: () => setReply(m) });
+  items.push({ icon: 'copy', label: sel ? '复制选中' : '复制文字', fn: () => navigator.clipboard.writeText(sel || m.text || '') });
+  if (m.text) items.push({ icon: 'globe', label: m.translated ? '收起译文' : '翻译', fn: () => translateMsg(m) });
+  items.push({ icon: 'fwd', label: '转发', fn: () => forwardPicker(m) });
+  if (m.edited_count) items.push({ icon: 'history', label: '编辑历史', fn: () => showHistory(m) });
+  if (m.media && ['file', 'audio', 'voice', 'video', 'photo', 'gif', 'round'].includes(m.media.kind)) items.push({ icon: 'download', label: '下载到本地', fn: () => download(m.id) });
+  if (m.out && !m.media && !m.deleted) items.push({ icon: 'edit', label: '编辑', fn: () => setReply(m, true) });
+  items.push('-');
+  if (sel) items.push({ icon: 'filter', label: `把「${sel.slice(0, 10)}」加入过滤词`, fn: () => addRule(sel) });
+  if (!m.out && m.sender_id && S.cur.kind === 'group') items.push({ icon: 'ban', label: `屏蔽 ${m.sender || '此人'} 的消息`, fn: () => blockSender(m.sender_id, m.sender) });
+  items.push({ icon: 'hash', label: `复制消息 ID（${m.id}）`, fn: () => navigator.clipboard.writeText(String(m.id)) });
+  if (m.sender_id) items.push({ icon: 'user', label: `复制发送者 ID`, fn: () => navigator.clipboard.writeText(String(m.sender_id)) });
+  if ((m.out || S.cur.kind === 'user') && !m.deleted) items.push({ icon: 'trash', label: '删除', danger: true, fn: () => delMsg(m) });
+  showCtx(e.clientX, e.clientY, items);
+}
+async function translateMsg(m) {
+  if (m.translated) { m.translated = null; return renderMsgs(); }
+  const t = await tryCall('translate', m.text); if (t) { m.translated = t; renderMsgs(); }
+}
+async function download(id) { toast('开始下载', '保存在 下载/LiteGram 文件夹'); const p = await tryCall('download', S.cur.id, id); if (p) toast('下载完成', p.split(/[\\/]/).pop()); }
+async function delMsg(m) {
+  if (!confirm('删除这条消息？对方那边也会删除。')) return;
+  if (await tryCall('delete', S.cur.id, [m.id], true)) { S.msgs = S.msgs.filter(x => x.id !== m.id); renderMsgs(); }
+}
+async function showHistory(m) {
+  const h = await tryCall('edit_history', S.cur.id, m.id) || [];
+  modalSmall(`<h2 style="font-size:17px">编辑历史</h2><p class="muted small" style="margin-top:4px">按时间从早到晚</p><div class="pick-list">${h.map(x => `<div class="hist-item"><small>${x.date ? new Date(x.date).toLocaleString() : ''}</small>${esc(x.text)}</div>`).join('')}<div class="hist-item" style="outline:1px solid var(--accent)"><small>当前</small>${esc(m.text)}</div></div>`);
+}
+function forwardPicker(m) {
+  const list = S.dialogs.filter(d => !d.archived && d.kind !== 'channel').slice(0, 300);
+  modalSmall(`<h2 style="font-size:17px">转发到…</h2><input id="fp-q" placeholder="搜索" style="margin-top:12px"><label class="switch-line" style="margin-top:10px;font-size:13px"><span>隐藏原作者（无引用转发）</span><input type="checkbox" id="fp-hide" class="switch"></label><div class="pick-list" id="fp-list"></div>`);
+  const draw = () => { const q = $('#fp-q').value.toLowerCase(); $('#fp-list').innerHTML = list.filter(d => d.title.toLowerCase().includes(q)).map(dialogHTML).join(''); observeAvatars($('#fp-list')); };
+  draw(); $('#fp-q').oninput = draw; $('#fp-q').focus();
+  $('#fp-list').onclick = async e => { const d = e.target.closest('.dlg'); if (!d) return; closeModal(); if (await tryCall('forward', S.cur.id, [m.id], Number(d.dataset.id), $('#fp-hide')?.checked)) toast('已转发'); };
+}
+async function addRule(p) { S.cfg.filters.rules.push({ pattern: p, regex: false, action: 'collapse' }); await call('save_config', { filters: S.cfg.filters }); renderMsgs(); toast('已加入过滤词', p); }
+async function blockSender(id, name) {
+  if (!S.cfg.filters.blocked_senders.some(b => b.id === id)) S.cfg.filters.blocked_senders.push({ id, name });
+  await call('save_config', { filters: S.cfg.filters }); renderMsgs(); toast('已屏蔽', `${name} 的消息不再显示，可在设置里解除`);
+}
+
+// ---------- info panel ----------
+async function toggleInfo() {
+  const p = $('#info-panel'); if (!p.classList.contains('hidden')) return p.classList.add('hidden');
+  const d = S.cur; p.classList.remove('hidden');
+  p.innerHTML = `<button class="icon-btn close-x" id="ip-close" style="position:sticky;float:right;top:0">${ICON.x}</button><div class="ip-top">${avatarHTML(d.id, d.title, 'lg', d.has_photo)}<h3>${esc(d.title)}</h3><p class="muted small" id="ip-sub"></p></div><div class="kv" id="ip-kv"><div class="skeleton" style="height:120px;border-radius:12px"></div></div>`;
+  observeAvatars(p); $('#ip-close').onclick = () => p.classList.add('hidden');
+  const i = await tryCall('chat_info', d.id); if (!i || S.cur !== d) return;
+  $('#ip-sub').textContent = d.kind === 'user' ? lastSeen(i.status) : i.members ? `${i.members.toLocaleString()} ${d.kind === 'channel' ? '订阅者' : '成员'}` : '';
+  const rows = [];
+  if (i.about) rows.push(['info', i.about, '简介']);
+  if (i.username) rows.push(['user', '@' + i.username, '用户名（点击复制链接）', 'https://t.me/' + i.username]);
+  if (i.phone) rows.push(['user', '+' + i.phone, '手机号']);
+  rows.push(['hash', String(i.id), '聊天 ID（点击复制）']);
+  if (i.raw_id !== i.id) rows.push(['hash', String(i.raw_id), '原始 ID']);
+  $('#ip-kv').innerHTML = rows.map(r => `<div class="kv-row" data-copy="${esc(r[3] || r[1])}">${ICON[r[0]]}<div><b>${linkify(r[1])}</b><small>${r[2]}</small></div></div>`).join('') +
+    `<div class="kv-row" id="ip-mute">${d.muted ? ICON.bellOff : ICON.bell}<div><b>${d.muted ? '已静音' : '通知开启'}</b><small>点击切换</small></div></div>` +
+    (S.cfg.ghost.no_read ? `<div class="kv-row" id="ip-read">${ICON.check}<div><b>手动标为已读</b><small>幽灵模式下不会自动发已读</small></div></div>` : '');
+  $$('[data-copy]', p).forEach(el => el.onclick = e => { if (e.target.closest('a')) return; navigator.clipboard.writeText(el.dataset.copy); toast('已复制', el.dataset.copy); });
+  $('#ip-mute').onclick = () => $('#btn-mute').click();
+  if ($('#ip-read')) $('#ip-read').onclick = async () => { if (await tryCall('force_read', d.id)) { d.unread = 0; renderDialogs(); toast('已标为已读'); } };
+}
+
+// ---------- modal / settings ----------
+function closeModal() { $('#modal').classList.add('hidden'); $('#modal-card').className = 'modal-card'; }
+function modalSmall(html) { const c = $('#modal-card'); c.className = 'modal-card small'; c.innerHTML = `<button class="icon-btn close-x" onclick="closeModal()">${ICON.x}</button>` + html; $('#modal').classList.remove('hidden'); }
+const SET_TABS = [['filter', 'filter', '消息过滤'], ['ghost', 'ghost', '幽灵模式'], ['shield', 'shield', '防撤回'], ['look', 'palette', '外观'], ['net', 'wifi', '网络与翻译'], ['data', 'database', '存储与账号']];
+let setTab = 'filter', draft = null;
+function openSettings(tab) {
+  draft = JSON.parse(JSON.stringify(S.cfg)); setTab = tab || setTab;
+  const c = $('#modal-card'); c.className = 'modal-card';
+  c.innerHTML = `<nav class="set-nav"><h3>设置</h3>${SET_TABS.map(([k, ic, n]) => `<button data-st="${k}" class="${k === setTab ? 'on' : ''}">${ICON[ic]}${n}</button>`).join('')}</nav><div class="set-body" id="set-body"></div>`;
+  $('#modal').classList.remove('hidden'); drawSet();
+  $('.set-nav', c).onclick = e => { const b = e.target.closest('[data-st]'); if (!b) return; setTab = b.dataset.st; $$('.set-nav button', c).forEach(x => x.classList.toggle('on', x === b)); drawSet(); };
+}
+const opt = (id, title, desc, on) => `<div class="opt"><div class="ot"><b>${title}</b><small>${desc}</small></div><input type="checkbox" class="switch" id="${id}" ${on ? 'checked' : ''}></div>`;
+function drawSet() {
+  const b = $('#set-body'), f = draft.filters, g = draft.ghost; let h = '';
+  if (setTab === 'filter') {
+    h = `<h2>消息过滤</h2><p class="desc">频道里的「广告」赞助消息永远不会出现（客户端根本不请求）。这里再按关键词或正则屏蔽群聊/频道里的消息：<b>隐藏</b>直接看不见，<b>折叠</b>留一行可点开。私聊不过滤。右键选中文字也能一键加词。</p>
+    <div class="card">${opt('s-f-on', '启用关键词过滤', '关掉后所有消息照常显示', f.enabled)}${opt('s-f-blk', '隐藏已屏蔽的人', '被你屏蔽的人在群里发的消息完全不显示', f.hide_blocked)}</div>
+    <div class="card" id="rules">${f.rules.map((r, i) => `<div class="rule"><input type="text" class="pat" data-r="${i}" value="${esc(r.pattern)}" placeholder="关键词"><label class="rx"><input type="checkbox" data-rx="${i}" ${r.regex ? 'checked' : ''}>正则</label><select data-ra="${i}"><option value="collapse" ${r.action === 'collapse' ? 'selected' : ''}>折叠</option><option value="hide" ${r.action === 'hide' ? 'selected' : ''}>隐藏</option></select><button class="icon-btn small" data-rd="${i}">${ICON.trash}</button></div>`).join('') || '<p class="muted small" style="padding:12px 0">还没有过滤词</p>'}</div>
+    <button class="btn small" id="add-rule">${'＋'} 添加过滤词</button>
+    <h2 style="margin-top:24px;font-size:15px">已屏蔽的人</h2><p class="desc" style="margin-bottom:8px">在群里右键某人的消息 →「屏蔽」即可加入。</p>
+    <div>${f.blocked_senders.map((x, i) => `<span class="chip">${esc(x.name || x.id)}<button data-ub="${i}">${ICON.x}</button></span>`).join('') || '<span class="muted small">无</span>'}</div>`;
+  } else if (setTab === 'ghost') {
+    h = `<h2>幽灵模式</h2><p class="desc">看消息不留痕迹。注意：发消息、回复等主动操作仍会让你上线，这是服务器端限制。Telegram 条款不鼓励这类功能，自用即可。</p>
+    <div class="card">${opt('s-g-read', '不发送已读回执', '打开聊天后对方仍显示未读，可在聊天信息里手动标已读', g.no_read)}${opt('s-g-type', '不发送「正在输入」', '打字时对方看不到输入状态', g.no_typing)}${opt('s-g-off', '保持离线', '每 20 秒向服务器报告离线，别人看你一直是“最近上线”', g.offline)}</div>`;
+  } else if (setTab === 'shield') {
+    h = `<h2>防撤回与编辑历史</h2><p class="desc">把收到的消息存到本机数据库。对方撤回后，消息仍然显示，并标红「已撤回」；对方改过的消息会显示「已编辑×N」，点一下看每个历史版本。只对开启后收到/加载过的消息有效。</p>
+    <div class="card">${opt('s-ar', '启用防撤回 + 编辑历史', '数据只存在本机，不上传', draft.antirecall)}</div>`;
+  } else if (setTab === 'look') {
+    const ACC = ['#3b82f6', '#8b5cf6', '#10b981', '#f43f5e', '#f59e0b', '#0ea5e9', '#64748b'];
+    h = `<h2>外观</h2><p class="desc">深浅色和主题色。</p>
+    <div class="card">${opt('s-dark', '深色模式', '左下角的月亮按钮也能切', draft.theme === 'dark')}${opt('s-notify', '新消息桌面通知', '窗口不在前台时弹 Windows 通知（静音的聊天不弹）', draft.notify)}</div>
+    <h2 style="font-size:15px;margin:18px 0 10px">主题色</h2><div class="swatches">${ACC.map(c => `<div class="sw ${draft.accent === c ? 'on' : ''}" data-acc="${c}" style="background:${c}"></div>`).join('')}</div>`;
+  } else if (setTab === 'net') {
+    const p = draft.proxy;
+    h = `<h2>网络与翻译</h2><p class="desc">国内需要代理才能连上 Telegram。改了代理会自动重连。</p>
+    <div class="card">${opt('s-px-on', '使用代理', 'Clash 一般是 HTTP 127.0.0.1:7890', p.enabled)}<div class="row3" style="padding-bottom:14px"><label>类型<select id="s-px-type"><option value="http" ${p.type === 'http' ? 'selected' : ''}>HTTP</option><option value="socks5" ${p.type === 'socks5' ? 'selected' : ''}>SOCKS5</option></select></label><label>地址<input id="s-px-host" value="${esc(p.host)}"></label><label>端口<input id="s-px-port" value="${esc(p.port)}"></label></div>
+    <div class="row2" style="margin-top:0;padding-bottom:14px"><label>用户名（可空）<input id="s-px-user" value="${esc(p.user)}"></label><label>密码（可空）<input id="s-px-pass" type="password" value="${esc(p.password)}"></label></div></div>
+    <div class="card" style="padding:14px"><label>翻译成<select id="s-tl">${[['zh-CN', '简体中文'], ['zh-TW', '繁体中文'], ['en', 'English'], ['ja', '日本語'], ['ru', 'Русский']].map(([k, n]) => `<option value="${k}" ${draft.translate_to === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label><p class="muted small" style="margin-top:8px">右键消息 →「翻译」，走上面的代理。</p></div>`;
+  } else if (setTab === 'data') {
+    h = `<h2>存储与账号</h2><p class="desc">登录信息、配置和防撤回数据库都在本机。</p>
+    <div class="card" style="padding:14px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" id="s-open-dir">打开数据文件夹</button><button class="btn small" id="s-clear">清理图片/头像缓存</button><button class="btn small" id="s-readall">全部聊天标为已读</button></div>
+    <div class="card" style="padding:14px"><b>${esc(S.me?.name || '')}</b><p class="muted small">${S.me?.username ? '@' + esc(S.me.username) + ' · ' : ''}ID ${S.me?.id || ''}</p><button class="btn small danger" id="s-logout" style="margin-top:10px">退出登录</button></div>
+    <p class="muted small">LiteGram 1.0 · 基于 Telethon · 界面 WebView2</p>`;
+  }
+  const dirty = ['filter', 'ghost', 'shield', 'look', 'net'].includes(setTab);
+  b.innerHTML = `<button class="icon-btn close-x" id="set-close">${ICON.x}</button>` + h + (dirty ? `<div class="set-foot"><button class="btn ghost" id="set-cancel">取消</button><button class="btn primary" id="set-save">保存</button></div>` : '');
+  bindSet(b);
+}
+function readSet() {
+  const v = id => $('#' + id), f = draft.filters;
+  if (setTab === 'filter') {
+    f.enabled = v('s-f-on').checked; f.hide_blocked = v('s-f-blk').checked;
+    $$('[data-r]').forEach(el => f.rules[el.dataset.r].pattern = el.value.trim());
+    $$('[data-rx]').forEach(el => f.rules[el.dataset.rx].regex = el.checked);
+    $$('[data-ra]').forEach(el => f.rules[el.dataset.ra].action = el.value);
+  } else if (setTab === 'ghost') draft.ghost = { no_read: v('s-g-read').checked, no_typing: v('s-g-type').checked, offline: v('s-g-off').checked };
+  else if (setTab === 'shield') draft.antirecall = v('s-ar').checked;
+  else if (setTab === 'look') { draft.theme = v('s-dark').checked ? 'dark' : 'light'; draft.notify = v('s-notify').checked; }
+  else if (setTab === 'net') { draft.proxy = { enabled: v('s-px-on').checked, type: v('s-px-type').value, host: v('s-px-host').value.trim(), port: Number(v('s-px-port').value) || 0, user: v('s-px-user').value, password: v('s-px-pass').value }; draft.translate_to = v('s-tl').value; }
+}
+function bindSet(b) {
+  b.onclick = async e => {
+    const t = e.target.closest('button,[data-acc]'); if (!t) return;
+    if (t.id === 'set-close' || t.id === 'set-cancel') return closeModal();
+    if (t.id === 'add-rule') { readSet(); draft.filters.rules.push({ pattern: '', regex: false, action: 'collapse' }); drawSet(); $$('[data-r]').pop()?.focus(); return; }
+    if (t.dataset.rd != null) { readSet(); draft.filters.rules.splice(+t.dataset.rd, 1); return drawSet(); }
+    if (t.dataset.ub != null) { readSet(); draft.filters.blocked_senders.splice(+t.dataset.ub, 1); return drawSet(); }
+    if (t.dataset.acc) { draft.accent = t.dataset.acc; $$('.sw').forEach(s => s.classList.toggle('on', s === t)); return; }
+    if (t.id === 's-open-dir') return tryCall('open_data_dir');
+    if (t.id === 's-clear') { const n = await tryCall('clear_cache'); S.avatars.clear(); S.media.clear(); return toast('已清理', `${n} 个缓存文件`); }
+    if (t.id === 's-readall') return readAll();
+    if (t.id === 's-logout') { if (confirm('确定退出登录？')) { await tryCall('logout'); location.reload(); } return; }
+    if (t.id === 'set-save') {
+      readSet(); draft.filters.rules = draft.filters.rules.filter(r => r.pattern);
+      for (const r of draft.filters.rules) if (r.regex) try { new RegExp(r.pattern) } catch { return toast('正则写错了', r.pattern, 'err'); }
+      const r = await tryCall('save_config', draft); if (!r) return;
+      S.cfg = draft; applyTheme(); closeModal(); toast('已保存');
+      if (r.reconnect) { toast('正在用新代理重连…'); const c = await tryCall('connect'); if (c && c.authorized) loadDialogs(); }
+      if (S.cur) renderMsgs();
+    }
+  };
+}
+async function readAll() { toast('正在把所有聊天标为已读…'); const n = await tryCall('read_all'); if (n !== undefined) { S.dialogs.forEach(d => { d.unread = 0; d.mentions = 0; }); renderDialogs(); renderFolders(); toast('完成', `${n} 个聊天已读`); } }
+
+// ---------- live events ----------
+window.onCore = ev => {
+  const d = ev.data;
+  switch (ev.type) {
+    case 'qr_update': $('#qr-img').innerHTML = d.svg; break;
+    case 'qr_done': S.me = d.me; enterMain(); break;
+    case 'qr_password': needPassword(); break;
+    case 'qr_error': authErr('扫码登录出错：' + d.error); break;
+    case 'new': {
+      upsertDialog(d.chat, d.msg);
+      S.typing.delete(d.chat);
+      if (S.cur && S.cur.id === d.chat && !S.msgs.some(x => x.id === d.msg.id)) {
+        const nb = nearBottom(); S.msgs.push(d.msg); renderMsgs(nb);
+        if (!nb && !d.msg.out) { S.unseen++; $('#tb-count').textContent = S.unseen; }
+        if (document.hasFocus() && !d.msg.out) API.mark_read(d.chat).then(r => { if (r && r.ok && r.data !== 'ghost') { const dl = S.dialogs.find(x => x.id === d.chat); if (dl) { dl.unread = 0; renderDialogs(); } } });
+        renderHead();
+      }
+      break;
+    }
+    case 'edit':
+      if (S.cur && S.cur.id === d.chat) { const i = S.msgs.findIndex(x => x.id === d.msg.id); if (i >= 0) { S.msgs[i] = { ...S.msgs[i], ...d.msg }; renderMsgs(); } }
+      break;
+    case 'deleted':
+      if (S.cur) {
+        let ch = false;
+        for (const m of S.msgs) if (d.ids.includes(m.id) && (d.chat == null || d.chat === S.cur.id) && (d.chat != null || (d.items || []).some(([c, i]) => c === S.cur.id && i === m.id) || !d.keep)) { if (d.keep) m.deleted = true; else m._gone = true; ch = true; }
+        if (ch) { S.msgs = S.msgs.filter(m => !m._gone); renderMsgs(); }
+      }
+      break;
+    case 'typing': {
+      S.typing.set(d.chat, Date.now()); clearTimeout(window['_ty' + d.chat]);
+      window['_ty' + d.chat] = setTimeout(() => { S.typing.delete(d.chat); renderDialogs(); if (S.cur && S.cur.id === d.chat) renderHead(); }, 5000);
+      renderDialogs(); if (S.cur && S.cur.id === d.chat) renderHead(); break;
+    }
+    case 'status': { const dl = S.dialogs.find(x => x.id === d.user); if (dl) { dl.online = d.online ? '在线' : 'last:' + new Date().toISOString(); if (S.cur === dl) renderHead(); } break; }
+    case 'notify': {
+      const dl = S.dialogs.find(x => x.id === d.chat);
+      if (!S.cfg.notify || (dl && dl.muted)) break;
+      const fake = { out: false, text: d.body, sender_id: null };
+      if (S.cfg.filters.enabled && compiledRules().some(r => r.re ? r.re.test(d.body) : d.body.toLowerCase().includes(r.p))) break;
+      if (!document.hasFocus()) API.toast(d.title, d.body);
+      else if (!S.cur || S.cur.id !== d.chat) toast(d.title, d.body, '', () => openChat(d.chat));
+      break;
+    }
+    case 'upload': { let u = $('#upbar'); if (!u) { u = document.createElement('div'); u.id = 'upbar'; u.className = 'upload'; $('.composer').prepend(u); } u.style.width = (d.p * 100) + '%'; if (d.p >= 1) setTimeout(() => u.remove(), 600); break; }
+  }
+};
+
+// ---------- bindings ----------
+function bindStatic() {
+  document.addEventListener('click', e => {
+    const a = e.target.closest('[data-url]'); if (a) { e.preventDefault(); API.open_url(a.dataset.url); return; }
+    const u = e.target.closest('[data-user]'); if (u) { e.preventDefault(); openUsername(u.dataset.user); return; }
+    const tg = e.target.closest('[data-tag]'); if (tg && S.cur) { e.preventDefault(); $('#find-bar').classList.remove('hidden'); $('#find-input').value = '#' + tg.dataset.tag; findInChat('#' + tg.dataset.tag); return; }
+    if (!e.target.closest('#ctx')) $('#ctx').classList.add('hidden');
+  });
+  $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); $('#ctx').classList.add('hidden'); $('#viewer').classList.add('hidden'); if (S.reply || S.editing) { S.reply = S.editing = null; $('#reply-bar').classList.add('hidden'); } } if (e.ctrlKey && e.key === 'f' && S.cur) { e.preventDefault(); $('#btn-find').click(); } });
+  // auth
+  $('#btn-api-next').onclick = async () => {
+    const id = $('#f-api-id').value.trim(), hash = $('#f-api-hash').value.trim();
+    if (!/^\d+$/.test(id) || hash.length < 20) return authErr('API ID 是纯数字，API Hash 是 32 位字符');
+    const btn = $('#btn-api-next'); btn.disabled = true; btn.textContent = '连接中…';
+    S.cfg.api_id = id; S.cfg.api_hash = hash;
+    S.cfg.proxy = { ...S.cfg.proxy, enabled: $('#f-px-on').checked, type: $('#f-px-type').value, host: $('#f-px-host').value.trim(), port: Number($('#f-px-port').value) || 0 };
+    await call('save_config', S.cfg); await connectFlow(); btn.disabled = false; btn.textContent = '连接';
+  };
+  $('#btn-back-api').onclick = () => showAuth('api');
+  $('.tabs-mini').onclick = e => { const b = e.target.closest('[data-lt]'); if (!b) return; $$('.tabs-mini button').forEach(x => x.classList.toggle('on', x === b)); $$('.lt').forEach(x => x.classList.add('hidden')); $('#lt-' + b.dataset.lt).classList.remove('hidden'); };
+  $('#btn-send-code').onclick = async () => { const p = $('#f-phone').value.replace(/[\s-]/g, ''); if (!p) return; try { await call('send_code', p); $('#code-box').classList.remove('hidden'); $('#f-code').focus(); } catch (e) { authErr(e.message); } };
+  $('#btn-sign-in').onclick = async () => { try { const r = await call('sign_in', $('#f-code').value.trim()); if (r.need_password) return needPassword(); S.me = r.me; enterMain(); } catch (e) { authErr(e.message); } };
+  $('#f-code').onkeydown = e => { if (e.key === 'Enter') $('#btn-sign-in').click(); };
+  $('#btn-pw').onclick = async () => { try { const r = await call('check_password', $('#f-pw').value); S.me = r.me; enterMain(); } catch (e) { authErr(e.message); } };
+  $('#f-pw').onkeydown = e => { if (e.key === 'Enter') $('#btn-pw').click(); };
+  // sidebar
+  $('#folders').onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; S.folder = b.dataset.f; renderFolders(); renderDialogs(); };
+  $('#dlg-list').onclick = e => { const d = e.target.closest('.dlg'); if (!d) return; if (d.dataset.gid) { const id = Number(d.dataset.gid); const r = S.globalRes.find(x => x.id === id); if (!S.dialogs.some(x => x.id === id)) S.dialogs.push({ ...r, unread: 0, mentions: 0, last: '', date: null, has_photo: true, temp: true }); openChat(id); } else openChat(Number(d.dataset.id)); };
+  $('#dlg-list').oncontextmenu = e => {
+    const el = e.target.closest('.dlg[data-id]'); if (!el) return; e.preventDefault();
+    const d = S.dialogs.find(x => x.id === Number(el.dataset.id));
+    showCtx(e.clientX, e.clientY, [
+      { icon: 'check', label: '标为已读', fn: async () => { if (await tryCall('force_read', d.id)) { d.unread = 0; d.mentions = 0; renderDialogs(); renderFolders(); } } },
+      { icon: d.muted ? 'bell' : 'bellOff', label: d.muted ? '取消静音' : '静音', fn: () => muteChat(d) },
+      { icon: 'hash', label: `复制 ID（${d.id}）`, fn: () => navigator.clipboard.writeText(String(d.id)) },
+    ]);
+  };
+  let st; $('#dlg-search').oninput = e => { S.query = e.target.value; S.globalRes = null; clearTimeout(st); st = setTimeout(renderDialogs, 80); };
+  $('#dlg-search').onkeydown = async e => { if (e.key === 'Enter' && S.query.trim().length >= 3) { S.globalRes = await tryCall('global_search', S.query.trim()) || []; renderDialogs(); } if (e.key === 'Escape') { e.target.value = ''; S.query = ''; S.globalRes = null; renderDialogs(); } };
+  $('#btn-menu').onclick = () => openSettings();
+  $('#btn-theme').onclick = async () => { S.cfg.theme = S.cfg.theme === 'dark' ? 'light' : 'dark'; applyTheme(); await call('save_config', { theme: S.cfg.theme }); };
+  $('#btn-readall').onclick = () => { if (confirm('把所有聊天标为已读？')) readAll(); };
+  // chat
+  const box = $('#msgs');
+  box.addEventListener('scroll', () => { if (box.scrollTop < 300) loadOlder(); const nb = nearBottom(); $('#to-bottom').classList.toggle('hidden', nb); if (nb) { S.unseen = 0; $('#tb-count').textContent = ''; } });
+  $('#to-bottom').onclick = () => { box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); };
+  $('#msgs-inner').onclick = e => {
+    const j = e.target.closest('[data-jump]'); if (j) return jumpTo(Number(j.dataset.jump));
+    const h = e.target.closest('[data-hist]'); if (h) return showHistory(S.msgs.find(m => m.id === Number(h.dataset.hist)));
+    const c = e.target.closest('[data-uncol]'); if (c) { const m = S.msgs.find(x => x.id === Number(c.dataset.uncol)); c.outerHTML = msgHTML(m, null, null); observeAvatars($('#msgs-inner')); $$('[data-media]', $('#msgs-inner')).forEach(b => mObs.observe(b)); return; }
+    if (e.target.id === 'toggle-filtered') return;
+    const dl = e.target.closest('[data-dl]'); if (dl) return download(Number(dl.dataset.dl));
+    const img = e.target.closest('.media-box[data-open="1"] img'); if (img) { $('#viewer-img').src = img.src; $('#viewer').classList.remove('hidden'); }
+    const sn = e.target.closest('[data-sender]'); if (sn) { const n = sn.textContent; $('#input').value += '@' + n + ' '; $('#input').focus(); }
+  };
+  $('#filter-bar').onclick = e => { if (e.target.id === 'toggle-filtered') { S.showFiltered = !S.showFiltered; renderMsgs(); } };
+  $('#msgs-inner').oncontextmenu = e => { const r = e.target.closest('.mrow'); if (!r) return; const m = S.msgs.find(x => x.id === Number(r.dataset.mid)); if (m) msgCtx(e, m); };
+  $('#msgs-inner').ondblclick = e => { const r = e.target.closest('.mrow'); if (!r || S.cur.kind === 'channel') return; const m = S.msgs.find(x => x.id === Number(r.dataset.mid)); if (m) { getSelection().removeAllRanges(); setReply(m); } };
+  $('#viewer').onclick = () => $('#viewer').classList.add('hidden');
+  const ta = $('#input');
+  ta.addEventListener('input', () => { autoGrow(); if (S.cur && Date.now() - lastTyping > 5000) { lastTyping = Date.now(); API.typing(S.cur.id); } });
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(); } if (e.key === 'ArrowUp' && !ta.value) { const m = [...S.msgs].reverse().find(x => x.out && !x.media && !x.deleted); if (m) { e.preventDefault(); setReply(m, true); } } });
+  $('#btn-send').onclick = doSend;
+  $('#rb-close').onclick = () => { if (S.editing) { $('#input').value = ''; autoGrow(); } S.reply = S.editing = null; $('#reply-bar').classList.add('hidden'); };
+  $('#btn-attach').onclick = async () => { if (!S.cur) return; const cap = $('#input').value.trim(); const ms = await tryCall('send_files', S.cur.id, cap); if (ms) { if (cap) { $('#input').value = ''; autoGrow(); } ms.forEach(m => { if (!S.msgs.some(x => x.id === m.id)) S.msgs.push(m); }); renderMsgs(true); upsertDialog(S.cur.id, ms[ms.length - 1]); } };
+  $('#btn-info').onclick = toggleInfo; $('#ch-left').onclick = toggleInfo;
+  $('#btn-mute').onclick = () => muteChat(S.cur);
+  $('#btn-find').onclick = () => { $('#find-bar').classList.toggle('hidden'); $('#find-input').focus(); };
+  $('#find-close').onclick = () => { $('#find-bar').classList.add('hidden'); if (S.findQ) { S.findQ = ''; openChat(S.cur.id); } };
+  $('#find-input').onkeydown = e => { if (e.key === 'Enter') findInChat(e.target.value.trim()); };
+}
+async function muteChat(d) { const want = !d.muted; if (await tryCall('toggle_mute', d.id, want) !== undefined) { d.muted = want; renderDialogs(); if (S.cur === d) renderHead(); toast(want ? '已静音' : '已取消静音', d.title); } }
+async function findInChat(q) {
+  if (!q || !S.cur) return; S.findQ = q;
+  const ms = await tryCall('get_messages', S.cur.id, 0, 100, q); if (!ms) return;
+  S.msgs = ms; S.noMore = true; renderMsgs(true);
+  toast(ms.length ? `找到 ${ms.length} 条` : '没找到', q);
+}
+async function openUsername(u) {
+  const r = await tryCall('join_or_open', u); if (!r) return;
+  if (!S.dialogs.some(d => d.id === r.id)) S.dialogs.push({ id: r.id, title: r.title, kind: 'user', unread: 0, mentions: 0, last: '', date: null, has_photo: true, temp: true });
+  openChat(r.id);
+}

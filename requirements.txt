@@ -1,0 +1,8 @@
+telethon==1.42.0
+cryptg
+python-socks[asyncio]
+pywebview>=5.3
+qrcode
+requests[socks]
+windows-toasts; sys_platform == "win32"
+pyinstaller>=6.10

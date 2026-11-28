@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LiteGram</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <!-- ========== Setup / Login ========== -->
+  <section id="auth" class="screen hidden">
+    <div class="auth-bg"></div>
+    <div class="auth-card">
+      <div class="brand"><div class="logo">${ICON.plane}</div><div><h1>LiteGram</h1><p>轻量 · 无广告 · 可过滤的 Telegram 客户端</p></div></div>
+
+      <div id="step-api" class="step">
+        <h2>第一步：API 与网络</h2>
+        <p class="muted">API ID 和 Hash 在 <a href="#" data-url="https://my.telegram.org/apps">my.telegram.org/apps</a> 创建应用后获得，只保存在本机。</p>
+        <div class="row2">
+          <label>API ID<input id="f-api-id" inputmode="numeric" placeholder="1234567"></label>
+          <label>API Hash<input id="f-api-hash" placeholder="0123abcd..."></label>
+        </div>
+        <div class="proxy-box">
+          <label class="switch-line"><span>使用代理</span><input type="checkbox" id="f-px-on" class="switch"></label>
+          <div class="row3">
+            <label>类型<select id="f-px-type"><option value="http">HTTP</option><option value="socks5">SOCKS5</option></select></label>
+            <label>地址<input id="f-px-host" placeholder="127.0.0.1"></label>
+            <label>端口<input id="f-px-port" inputmode="numeric" placeholder="7890"></label>
+          </div>
+          <p class="muted small">Clash / v2rayN 默认是 HTTP 127.0.0.1:7890 或 10809。</p>
+        </div>
+        <button class="btn primary wide" id="btn-api-next">连接</button>
+      </div>
+
+      <div id="step-login" class="step hidden">
+        <div class="tabs-mini"><button class="on" data-lt="qr">扫码登录</button><button data-lt="phone">手机号登录</button></div>
+        <div id="lt-qr" class="lt">
+          <div class="qr-wrap"><div id="qr-img" class="qr skeleton"></div></div>
+          <ol class="muted small qr-steps"><li>手机打开 Telegram → 设置 → 设备</li><li>点「连接桌面设备」，扫描上方二维码</li></ol>
+        </div>
+        <div id="lt-phone" class="lt hidden">
+          <label>手机号（带国家码）<input id="f-phone" placeholder="+86 133 0000 0000"></label>
+          <button class="btn primary wide" id="btn-send-code">发送验证码</button>
+          <div id="code-box" class="hidden">
+            <label>验证码（发到你的 Telegram App 里）<input id="f-code" inputmode="numeric" maxlength="6" class="code-input"></label>
+            <button class="btn primary wide" id="btn-sign-in">登录</button>
+          </div>
+        </div>
+        <div id="pw-box" class="hidden">
+          <label>两步验证密码<input id="f-pw" type="password"></label>
+          <button class="btn primary wide" id="btn-pw">确认</button>
+        </div>
+        <button class="btn ghost small" id="btn-back-api">← 修改 API / 代理</button>
+      </div>
+      <div id="auth-err" class="err hidden"></div>
+    </div>
+  </section>
+
+  <!-- ========== Main ========== -->
+  <section id="main" class="screen hidden">
+    <aside id="side">
+      <div class="side-head">
+        <button class="icon-btn" id="btn-menu" title="设置">${ICON.menu}</button>
+        <div class="search"><span class="s-ico">${ICON.search}</span><input id="dlg-search" placeholder="搜索聊天，回车搜全网"></div>
+      </div>
+      <div class="folders" id="folders"></div>
+      <div id="dlg-list" class="dlg-list"></div>
+      <div class="side-foot">
+        <div class="me" id="me-box"></div>
+        <button class="icon-btn" id="btn-readall" title="全部标为已读">${ICON.checks}</button>
+        <button class="icon-btn" id="btn-theme" title="切换深浅色">${ICON.moon}</button>
+      </div>
+    </aside>
+
+    <main id="chat">
+      <div id="empty" class="empty">
+        <div class="empty-art">${ICON.plane}</div>
+        <h3>选一个聊天开始</h3>
+        <p class="muted">频道赞助广告已默认屏蔽，关键词过滤在设置里调。</p>
+      </div>
+      <div id="chat-view" class="hidden">
+        <header class="chat-head">
+          <div class="ch-left" id="ch-left"></div>
+          <div class="ch-actions">
+            <button class="icon-btn" id="btn-find" title="搜索消息">${ICON.search}</button>
+            <button class="icon-btn" id="btn-mute" title="静音">${ICON.bell}</button>
+            <button class="icon-btn" id="btn-info" title="信息">${ICON.info}</button>
+          </div>
+        </header>
+        <div id="find-bar" class="find-bar hidden"><input id="find-input" placeholder="在当前聊天里搜索，回车"><button class="btn ghost small" id="find-close">关闭</button></div>
+        <div id="filter-bar" class="filter-bar hidden"></div>
+        <div id="msgs" class="msgs"><div id="msgs-inner"></div></div>
+        <button id="to-bottom" class="to-bottom hidden">${ICON.down}<span id="tb-count"></span></button>
+        <footer class="composer">
+          <div id="reply-bar" class="reply-bar hidden"><div class="rb-line"></div><div class="rb-body"><b id="rb-title"></b><span id="rb-text"></span></div><button class="icon-btn small" id="rb-close">${ICON.x}</button></div>
+          <div class="comp-row">
+            <button class="icon-btn" id="btn-attach" title="发送文件">${ICON.clip}</button>
+            <textarea id="input" rows="1" placeholder="写消息…  Enter 发送，Shift+Enter 换行"></textarea>
+            <button class="send-btn" id="btn-send" title="发送">${ICON.send}</button>
+          </div>
+          <div id="readonly" class="readonly hidden">这是频道，只能看</div>
+        </footer>
+      </div>
+    </main>
+
+    <aside id="info-panel" class="info-panel hidden"></aside>
+  </section>
+
+  <!-- settings -->
+  <div id="modal" class="modal hidden"><div class="modal-card" id="modal-card"></div></div>
+  <div id="ctx" class="ctx hidden"></div>
+  <div id="toasts" class="toasts"></div>
+  <div id="viewer" class="viewer hidden"><img id="viewer-img"></div>
+</div>
+<script src="icons.js"></script>
+<script src="mock.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

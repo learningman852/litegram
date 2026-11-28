@@ -1,0 +1,33 @@
+name: build-windows
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Smoke test imports
+        run: python -c "import sys; sys.path.insert(0,'app'); import core, main, webview, telethon, cryptg, qrcode, windows_toasts; print('imports ok')"
+      - name: Build exe
+        run: pyinstaller --noconfirm --onefile --windowed --name LiteGram --icon app/icon.ico --add-data "app/ui;ui" --collect-submodules windows_toasts --collect-all webview app/main.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiteGram-windows
+          path: dist/LiteGram.exe
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/LiteGram.exe

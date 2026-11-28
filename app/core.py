@@ -1,0 +1,697 @@
+"""LiteGram core: Telethon client running on its own asyncio loop, exposed to the UI."""
+import asyncio, base64, json, os, sqlite3, threading, time, traceback, webbrowser, mimetypes
+from datetime import timezone
+
+from telethon import TelegramClient, events, utils, functions, types
+from telethon.errors import SessionPasswordNeededError, PhoneCodeInvalidError, PasswordHashInvalidError
+
+APP = "LiteGram"
+DATA = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~/.config"), APP)
+os.makedirs(os.path.join(DATA, "cache"), exist_ok=True)
+CFG_PATH = os.path.join(DATA, "config.json")
+
+DEFAULT_CFG = {
+    "api_id": "", "api_hash": "",
+    "proxy": {"enabled": True, "type": "http", "host": "127.0.0.1", "port": 7890, "user": "", "password": ""},
+    "filters": {
+        "enabled": True,
+        "rules": [  # action: hide | collapse
+            {"pattern": "广告", "regex": False, "action": "collapse"},
+            {"pattern": "推广", "regex": False, "action": "collapse"},
+            {"pattern": "代开|代充|刷单|博彩|USDT.{0,6}(兑换|收款)", "regex": True, "action": "hide"},
+        ],
+        "blocked_senders": [],  # [{id, name}]
+        "hide_blocked": True,
+    },
+    "ghost": {"no_read": False, "no_typing": False, "offline": False},
+    "antirecall": True,
+    "translate_to": "zh-CN",
+    "theme": "light", "accent": "#3b82f6", "notify": True,
+}
+
+
+def load_cfg():
+    cfg = json.loads(json.dumps(DEFAULT_CFG))
+    try:
+        with open(CFG_PATH, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        for k, v in saved.items():
+            if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+                cfg[k].update(v)
+            else:
+                cfg[k] = v
+    except Exception:
+        pass
+    return cfg
+
+
+def save_cfg(cfg):
+    with open(CFG_PATH, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+
+
+class Store:
+    """Local message archive: powers anti-recall and edit history."""
+
+    def __init__(self):
+        self.db = sqlite3.connect(os.path.join(DATA, "archive.db"), check_same_thread=False)
+        self.lock = threading.Lock()
+        self.db.execute("CREATE TABLE IF NOT EXISTS msg(chat INTEGER, id INTEGER, data TEXT, deleted INTEGER DEFAULT 0,"
+                        " edits TEXT DEFAULT '[]', PRIMARY KEY(chat,id))")
+        self.db.commit()
+
+    def put(self, chat, m):
+        with self.lock:
+            row = self.db.execute("SELECT data, edits FROM msg WHERE chat=? AND id=?", (chat, m["id"])).fetchone()
+            if row:
+                old = json.loads(row[0]); edits = json.loads(row[1])
+                if old.get("text") != m.get("text") and old.get("text"):
+                    edits.append({"text": old.get("text"), "date": old.get("edit_date") or old.get("date")})
+                self.db.execute("UPDATE msg SET data=?, edits=? WHERE chat=? AND id=?",
+                                (json.dumps(m, ensure_ascii=False), json.dumps(edits, ensure_ascii=False), chat, m["id"]))
+            else:
+                self.db.execute("INSERT INTO msg(chat,id,data) VALUES(?,?,?)", (chat, m["id"], json.dumps(m, ensure_ascii=False)))
+            self.db.commit()
+            return json.loads(row[1]) if row else []
+
+    def edits(self, chat, mid):
+        with self.lock:
+            row = self.db.execute("SELECT edits FROM msg WHERE chat=? AND id=?", (chat, mid)).fetchone()
+        return json.loads(row[0]) if row else []
+
+    def mark_deleted(self, chat, ids):
+        with self.lock:
+            hit = []
+            for i in ids:
+                if chat is None:
+                    rows = self.db.execute("SELECT chat FROM msg WHERE id=? AND chat>0 OR id=? AND chat>-1000000000000 AND chat<0", (i, i)).fetchall()
+                    for (c,) in rows:
+                        self.db.execute("UPDATE msg SET deleted=1 WHERE chat=? AND id=?", (c, i)); hit.append((c, i))
+                else:
+                    cur = self.db.execute("UPDATE msg SET deleted=1 WHERE chat=? AND id=?", (chat, i))
+                    if cur.rowcount: hit.append((chat, i))
+            self.db.commit()
+        return hit
+
+    def deleted_between(self, chat, lo, hi):
+        with self.lock:
+            rows = self.db.execute("SELECT data, edits FROM msg WHERE chat=? AND deleted=1 AND id>=? AND id<=?", (chat, lo, hi)).fetchall()
+        out = []
+        for d, e in rows:
+            m = json.loads(d); m["deleted"] = True; m["edited_count"] = len(json.loads(e)); out.append(m)
+        return out
+
+
+def _name(e):
+    if e is None: return ""
+    if isinstance(e, types.User):
+        n = " ".join(x for x in [e.first_name, e.last_name] if x)
+        return n or (e.username or "已注销账号")
+    return getattr(e, "title", "") or ""
+
+
+def _dt(d):
+    if not d: return None
+    if d.tzinfo is None: d = d.replace(tzinfo=timezone.utc)
+    return d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class Core:
+    def __init__(self):
+        self.cfg = load_cfg()
+        self.store = Store()
+        self.loop = asyncio.new_event_loop()
+        threading.Thread(target=self._run_loop, daemon=True).start()
+        self.client = None
+        self.window = None
+        self.me = None
+        self.entities = {}
+        self._phone = None
+        self._qr_task = None
+        self._ghost_task = None
+
+    # ---------- plumbing ----------
+    def _run_loop(self):
+        asyncio.set_event_loop(self.loop)
+        self.loop.run_forever()
+
+    def run(self, coro, timeout=90):
+        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout)
+
+    def emit(self, kind, data):
+        if self.window:
+            try:
+                self.window.evaluate_js("window.onCore && window.onCore(%s)" % json.dumps({"type": kind, "data": data}, ensure_ascii=False))
+            except Exception:
+                pass
+
+    def safe(fn):
+        def wrap(self, *a, **k):
+            try:
+                return {"ok": True, "data": fn(self, *a, **k)}
+            except Exception as e:
+                traceback.print_exc()
+                return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        wrap.__name__ = fn.__name__
+        return wrap
+
+    def _proxy(self):
+        p = self.cfg.get("proxy") or {}
+        if not p.get("enabled") or not p.get("host"):
+            return None
+        return {"proxy_type": p.get("type", "socks5"), "addr": p["host"], "port": int(p.get("port") or 0),
+                "username": p.get("user") or None, "password": p.get("password") or None, "rdns": True}
+
+    def _proxy_url(self):
+        p = self.cfg.get("proxy") or {}
+        if not p.get("enabled") or not p.get("host"): return None
+        auth = f"{p['user']}:{p['password']}@" if p.get("user") else ""
+        scheme = "socks5h" if p.get("type") == "socks5" else "http"
+        return f"{scheme}://{auth}{p['host']}:{p['port']}"
+
+    # ---------- config ----------
+    def _make_client(self):
+        return TelegramClient(os.path.join(DATA, "session"), int(self.cfg["api_id"]), self.cfg["api_hash"],
+                              proxy=self._proxy(), device_model="LiteGram Desktop", system_version="Windows",
+                              app_version="1.0", lang_code="zh", system_lang_code="zh-CN", connection_retries=3)
+
+    @safe
+    def get_state(self):
+        return {"cfg": self.cfg, "has_api": bool(self.cfg.get("api_id") and self.cfg.get("api_hash")),
+                "session": os.path.exists(os.path.join(DATA, "session.session"))}
+
+    @safe
+    def save_config(self, cfg):
+        need_reconnect = (cfg.get("proxy") != self.cfg.get("proxy") or cfg.get("api_id") != self.cfg.get("api_id")
+                          or cfg.get("api_hash") != self.cfg.get("api_hash"))
+        self.cfg.update(cfg)
+        save_cfg(self.cfg)
+        if self.client and need_reconnect:
+            self.run(self.client.disconnect()); self.client = None
+            return {"reconnect": True}
+        self._apply_ghost()
+        return {"reconnect": False}
+
+    # ---------- connect / auth ----------
+    @safe
+    def connect(self):
+        async def go():
+            if self.client is None:
+                self.client = self._make_client()
+                self._register()
+            if not self.client.is_connected():
+                await asyncio.wait_for(self.client.connect(), 25)
+            ok = await self.client.is_user_authorized()
+            if ok:
+                await self._after_login()
+            return {"authorized": ok, "me": self._me_dict()}
+        return self.run(go())
+
+    async def _after_login(self):
+        self.me = await self.client.get_me()
+        self._apply_ghost()
+
+    def _me_dict(self):
+        if not self.me: return None
+        return {"id": self.me.id, "name": _name(self.me), "username": self.me.username, "phone": self.me.phone}
+
+    @safe
+    def send_code(self, phone):
+        self._phone = phone
+        self.run(self.client.send_code_request(phone))
+        return True
+
+    @safe
+    def sign_in(self, code):
+        async def go():
+            try:
+                await self.client.sign_in(self._phone, code)
+            except SessionPasswordNeededError:
+                return {"need_password": True}
+            except PhoneCodeInvalidError:
+                raise Exception("验证码不对")
+            await self._after_login()
+            return {"me": self._me_dict()}
+        return self.run(go())
+
+    @safe
+    def check_password(self, pw):
+        async def go():
+            try:
+                await self.client.sign_in(password=pw)
+            except PasswordHashInvalidError:
+                raise Exception("两步验证密码不对")
+            await self._after_login()
+            return {"me": self._me_dict()}
+        return self.run(go())
+
+    @safe
+    def start_qr(self):
+        import qrcode, qrcode.image.svg
+
+        async def go():
+            qr = await self.client.qr_login()
+
+            def svg(url):
+                img = qrcode.make(url, image_factory=qrcode.image.svg.SvgPathImage, box_size=10, border=1)
+                return img.to_string(encoding="unicode")
+
+            async def waiter():
+                nonlocal qr
+                for _ in range(20):
+                    try:
+                        await qr.wait(25)
+                        await self._after_login()
+                        self.emit("qr_done", {"me": self._me_dict()})
+                        return
+                    except asyncio.TimeoutError:
+                        await qr.recreate()
+                        self.emit("qr_update", {"svg": svg(qr.url)})
+                    except SessionPasswordNeededError:
+                        self.emit("qr_password", {})
+                        return
+                    except Exception as e:
+                        self.emit("qr_error", {"error": str(e)})
+                        return
+            if self._qr_task: self._qr_task.cancel()
+            self._qr_task = asyncio.ensure_future(waiter())
+            return {"svg": svg(qr.url)}
+        return self.run(go())
+
+    @safe
+    def logout(self):
+        self.run(self.client.log_out())
+        self.client = None; self.me = None
+        return True
+
+    # ---------- ghost mode ----------
+    def _apply_ghost(self):
+        g = self.cfg.get("ghost", {})
+        if g.get("offline") and self.client and not self._ghost_task:
+            async def loop():
+                while self.cfg.get("ghost", {}).get("offline"):
+                    try: await self.client(functions.account.UpdateStatusRequest(offline=True))
+                    except Exception: pass
+                    await asyncio.sleep(20)
+                self._ghost_task = None
+            self._ghost_task = asyncio.run_coroutine_threadsafe(loop(), self.loop)
+
+    # ---------- serialization ----------
+    def _media(self, m):
+        if m.photo: return {"kind": "photo"}
+        if m.sticker:
+            alt = next((a.alt for a in m.sticker.attributes if isinstance(a, types.DocumentAttributeSticker)), "")
+            mime = m.sticker.mime_type
+            return {"kind": "sticker", "emoji": alt, "static": mime == "image/webp"}
+        if m.gif: return {"kind": "gif"}
+        if m.voice: return {"kind": "voice", "duration": getattr(m.file, "duration", 0)}
+        if m.video_note: return {"kind": "round"}
+        if m.video: return {"kind": "video", "name": m.file.name, "size": m.file.size, "duration": getattr(m.file, "duration", 0)}
+        if m.audio: return {"kind": "audio", "name": m.file.title or m.file.name, "performer": m.file.performer, "size": m.file.size}
+        if m.document: return {"kind": "file", "name": m.file.name or "文件", "size": m.file.size, "mime": m.file.mime_type}
+        if m.geo: return {"kind": "geo", "lat": m.geo.lat, "long": m.geo.long}
+        if m.poll: return {"kind": "poll", "q": getattr(m.poll.poll.question, "text", str(m.poll.poll.question))}
+        if m.contact: return {"kind": "contact", "name": f"{m.contact.first_name} {m.contact.last_name}".strip(), "phone": m.contact.phone_number}
+        if m.web_preview and isinstance(m.web_preview, types.WebPage):
+            wp = m.web_preview
+            return {"kind": "webpage", "site": wp.site_name, "title": wp.title, "desc": (wp.description or "")[:300], "url": wp.url}
+        if m.media: return {"kind": "other", "name": type(m.media).__name__}
+        return None
+
+    def _msg(self, m):
+        if isinstance(m, types.MessageService) or getattr(m, "action", None):
+            return {"id": m.id, "service": True, "text": self._action_text(m), "date": _dt(m.date)}
+        sender = m.sender
+        fwd = None
+        if m.forward:
+            f = m.forward
+            fwd = _name(f.chat) or _name(f.sender) or f.from_name or "隐藏用户"
+        buttons = []
+        if m.buttons:
+            for row in m.buttons:
+                buttons.append([{"text": b.text, "url": getattr(b, "url", None)} for b in row])
+        return {
+            "id": m.id, "out": bool(m.out), "text": m.raw_text or "", "date": _dt(m.date), "edit_date": _dt(m.edit_date),
+            "sender_id": m.sender_id, "sender": _name(sender) if sender else "", "post": bool(m.post),
+            "reply_to": m.reply_to_msg_id, "fwd": fwd, "media": self._media(m), "views": m.views,
+            "via_bot": bool(m.via_bot_id), "buttons": buttons, "grouped": m.grouped_id,
+            "entities": [{"t": type(e).__name__, "o": e.offset, "l": e.length, "u": getattr(e, "url", None)} for e in (m.entities or [])],
+        }
+
+    def _action_text(self, m):
+        a = m.action
+        n = _name(m.sender) if m.sender else ""
+        mp = {
+            "MessageActionChatAddUser": f"{n} 加入了群组", "MessageActionChatJoinedByLink": f"{n} 通过链接加入",
+            "MessageActionChatDeleteUser": f"{n} 离开了群组", "MessageActionPinMessage": f"{n} 置顶了一条消息",
+            "MessageActionChatEditTitle": f"{n} 修改群名为 {getattr(a, 'title', '')}", "MessageActionChatEditPhoto": f"{n} 更换了群头像",
+            "MessageActionChannelCreate": "频道已创建", "MessageActionChatCreate": "群组已创建",
+            "MessageActionPhoneCall": "通话", "MessageActionScreenshotTaken": f"{n} 截屏了",
+        }
+        return mp.get(type(a).__name__, type(a).__name__.replace("MessageAction", ""))
+
+    def _dialog(self, d):
+        e = d.entity
+        kind = "user"
+        if isinstance(e, types.User): kind = "bot" if e.bot else "user"
+        elif isinstance(e, types.Channel): kind = "channel" if e.broadcast else "group"
+        elif isinstance(e, types.Chat): kind = "group"
+        self.entities[d.id] = e
+        last = d.message
+        lt = ""
+        if last is not None:
+            if isinstance(last, types.MessageService): lt = self._action_text(last)
+            else:
+                md = self._media(last)
+                tag = {"photo": "[图片]", "sticker": "[贴纸]", "video": "[视频]", "voice": "[语音]", "file": "[文件]",
+                       "gif": "[GIF]", "audio": "[音乐]", "round": "[视频消息]", "poll": "[投票]"}.get((md or {}).get("kind"), "")
+                lt = (tag + " " + (last.raw_text or "")).strip()
+            if kind == "group" and last.sender and not last.out and not isinstance(last, types.MessageService):
+                lt = f"{_name(last.sender)}: {lt}"
+            elif last.out and kind != "channel":
+                lt = "你: " + lt
+        return {"id": d.id, "title": d.name or _name(e), "kind": kind, "unread": d.unread_count,
+                "mentions": d.unread_mentions_count, "pinned": d.pinned, "archived": d.archived,
+                "muted": bool(d.dialog.notify_settings and d.dialog.notify_settings.mute_until),
+                "last": lt[:120], "date": _dt(d.date), "has_photo": bool(getattr(e, "photo", None)) and not isinstance(getattr(e, "photo", None), (types.UserProfilePhotoEmpty, types.ChatPhotoEmpty)),
+                "username": getattr(e, "username", None), "verified": bool(getattr(e, "verified", False)),
+                "members": getattr(e, "participants_count", None), "online": self._status(e)}
+
+    def _status(self, e):
+        s = getattr(e, "status", None)
+        if isinstance(s, types.UserStatusOnline): return "在线"
+        if isinstance(s, types.UserStatusOffline): return "last:" + _dt(s.was_online)
+        if isinstance(s, types.UserStatusRecently): return "最近上线"
+        return None
+
+    # ---------- data ----------
+    @safe
+    def get_dialogs(self, archived=False):
+        async def go():
+            ds = await self.client.get_dialogs(limit=300, archived=archived)
+            return [self._dialog(d) for d in ds]
+        return self.run(go(), 120)
+
+    async def _entity(self, chat_id):
+        e = self.entities.get(chat_id)
+        if e is None:
+            e = await self.client.get_entity(chat_id); self.entities[chat_id] = e
+        return e
+
+    @safe
+    def get_messages(self, chat_id, offset_id=0, limit=50, search=None):
+        async def go():
+            e = await self._entity(chat_id)
+            ms = await self.client.get_messages(e, limit=limit, offset_id=offset_id, search=search or None)
+            out = []
+            for m in ms:
+                d = self._msg(m)
+                if not d.get("service") and self.cfg.get("antirecall"):
+                    d["edited_count"] = len(self.store.put(chat_id, d))
+                out.append(d)
+            if self.cfg.get("antirecall") and out and not search:
+                ids = [x["id"] for x in out]
+                lo = min(ids); hi = max(ids) if offset_id else 2**31
+                have = set(ids)
+                out += [x for x in self.store.deleted_between(chat_id, lo, hi) if x["id"] not in have]
+            out.sort(key=lambda x: x["id"])
+            return out
+        return self.run(go(), 60)
+
+    @safe
+    def chat_info(self, chat_id):
+        async def go():
+            e = await self._entity(chat_id)
+            info = {"id": chat_id, "raw_id": e.id, "username": getattr(e, "username", None), "about": "", "members": None}
+            try:
+                if isinstance(e, types.User):
+                    full = await self.client(functions.users.GetFullUserRequest(e))
+                    info["about"] = full.full_user.about or ""; info["phone"] = e.phone
+                    info["status"] = self._status(e)
+                elif isinstance(e, types.Channel):
+                    full = await self.client(functions.channels.GetFullChannelRequest(e))
+                    info["about"] = full.full_chat.about or ""; info["members"] = full.full_chat.participants_count
+                else:
+                    full = await self.client(functions.messages.GetFullChatRequest(e.id))
+                    info["about"] = full.full_chat.about or ""; info["members"] = len(full.users)
+            except Exception:
+                pass
+            return info
+        return self.run(go())
+
+    @safe
+    def avatar(self, peer_id):
+        path = os.path.join(DATA, "cache", f"av_{peer_id}.jpg")
+        if not os.path.exists(path):
+            async def go():
+                e = self.entities.get(peer_id) or await self.client.get_entity(peer_id)
+                return await self.client.download_profile_photo(e, file=path, download_big=False)
+            if not self.run(go()):
+                return None
+        with open(path, "rb") as f:
+            return "data:image/jpeg;base64," + base64.b64encode(f.read()).decode()
+
+    @safe
+    def media(self, chat_id, msg_id):
+        path = os.path.join(DATA, "cache", f"m_{chat_id}_{msg_id}")
+        for ext in (".jpg", ".webp", ".mp4", ".png"):
+            if os.path.exists(path + ext):
+                p = path + ext; break
+        else:
+            async def go():
+                e = await self._entity(chat_id)
+                m = await self.client.get_messages(e, ids=msg_id)
+                if not m: return None
+                if m.photo:
+                    return await self.client.download_media(m, file=path + ".jpg", thumb=-1)
+                if m.sticker and m.sticker.mime_type == "image/webp":
+                    return await self.client.download_media(m, file=path + ".webp")
+                if m.document and m.document.thumbs:  # video / gif / file preview
+                    return await self.client.download_media(m, file=path + ".jpg", thumb=-1)
+                return None
+            p = self.run(go(), 120)
+            if not p: return None
+        mime = mimetypes.guess_type(p)[0] or "image/jpeg"
+        with open(p, "rb") as f:
+            return f"data:{mime};base64," + base64.b64encode(f.read()).decode()
+
+    @safe
+    def download(self, chat_id, msg_id):
+        dl = os.path.join(os.path.expanduser("~"), "Downloads", APP)
+        os.makedirs(dl, exist_ok=True)
+
+        async def go():
+            e = await self._entity(chat_id)
+            m = await self.client.get_messages(e, ids=msg_id)
+
+            def prog(cur, tot):
+                self.emit("progress", {"chat": chat_id, "id": msg_id, "p": cur / tot if tot else 0})
+            return await self.client.download_media(m, file=dl + os.sep, progress_callback=prog)
+        p = self.run(go(), 3600)
+        if p and os.name == "nt":
+            os.startfile(os.path.dirname(p))
+        return p
+
+    @safe
+    def send(self, chat_id, text, reply_to=None):
+        async def go():
+            e = await self._entity(chat_id)
+            m = await self.client.send_message(e, text, reply_to=reply_to, link_preview=True)
+            return self._msg(m)
+        return self.run(go())
+
+    @safe
+    def send_files(self, chat_id, caption=""):
+        import webview
+        paths = self.window.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=True)
+        if not paths: return None
+
+        async def go():
+            e = await self._entity(chat_id)
+            def prog(cur, tot): self.emit("upload", {"chat": chat_id, "p": cur / tot if tot else 0})
+            ms = await self.client.send_file(e, list(paths), caption=caption or None, progress_callback=prog)
+            ms = ms if isinstance(ms, list) else [ms]
+            return [self._msg(m) for m in ms]
+        return self.run(go(), 3600)
+
+    @safe
+    def edit(self, chat_id, msg_id, text):
+        async def go():
+            e = await self._entity(chat_id)
+            m = await self.client.edit_message(e, msg_id, text)
+            return self._msg(m)
+        return self.run(go())
+
+    @safe
+    def delete(self, chat_id, msg_ids, revoke=True):
+        async def go():
+            e = await self._entity(chat_id)
+            await self.client.delete_messages(e, msg_ids, revoke=revoke)
+            with self.store.lock:
+                for i in msg_ids:
+                    self.store.db.execute("DELETE FROM msg WHERE chat=? AND id=?", (chat_id, i))
+                self.store.db.commit()
+            return True
+        return self.run(go())
+
+    @safe
+    def forward(self, from_chat, msg_ids, to_chat, hide_author=False):
+        async def go():
+            src = await self._entity(from_chat); dst = await self._entity(to_chat)
+            await self.client.forward_messages(dst, msg_ids, src, drop_author=hide_author)
+            return True
+        return self.run(go())
+
+    @safe
+    def mark_read(self, chat_id):
+        if self.cfg.get("ghost", {}).get("no_read"):
+            return "ghost"
+        async def go():
+            e = await self._entity(chat_id)
+            await self.client.send_read_acknowledge(e)
+        self.run(go())
+        return True
+
+    @safe
+    def force_read(self, chat_id):
+        async def go():
+            e = await self._entity(chat_id)
+            await self.client.send_read_acknowledge(e)
+        self.run(go())
+        return True
+
+    @safe
+    def read_all(self):
+        async def go():
+            n = 0
+            async for d in self.client.iter_dialogs():
+                if d.unread_count or d.unread_mentions_count:
+                    try: await self.client.send_read_acknowledge(d.entity, clear_mentions=True); n += 1
+                    except Exception: pass
+            return n
+        return self.run(go(), 300)
+
+    @safe
+    def typing(self, chat_id):
+        if self.cfg.get("ghost", {}).get("no_typing"): return False
+        async def go():
+            e = await self._entity(chat_id)
+            await self.client(functions.messages.SetTypingRequest(e, types.SendMessageTypingAction()))
+        self.run(go())
+        return True
+
+    @safe
+    def edit_history(self, chat_id, msg_id):
+        return self.store.edits(chat_id, msg_id)
+
+    @safe
+    def translate(self, text):
+        import requests
+        tl = self.cfg.get("translate_to") or "zh-CN"
+        px = self._proxy_url()
+        r = requests.get("https://translate.googleapis.com/translate_a/single",
+                         params={"client": "gtx", "sl": "auto", "tl": tl, "dt": "t", "q": text},
+                         proxies={"http": px, "https": px} if px else None, timeout=15)
+        j = r.json()
+        return "".join(seg[0] for seg in j[0] if seg and seg[0])
+
+    @safe
+    def open_url(self, url):
+        webbrowser.open(url); return True
+
+    @safe
+    def join_or_open(self, username):
+        async def go():
+            e = await self.client.get_entity(username)
+            pid = utils.get_peer_id(e); self.entities[pid] = e
+            return {"id": pid, "title": _name(e)}
+        return self.run(go())
+
+    @safe
+    def global_search(self, q):
+        async def go():
+            r = await self.client(functions.contacts.SearchRequest(q=q, limit=20))
+            out = []
+            for e in list(r.chats) + list(r.users):
+                pid = utils.get_peer_id(e); self.entities[pid] = e
+                kind = "user" if isinstance(e, types.User) else ("channel" if getattr(e, "broadcast", False) else "group")
+                out.append({"id": pid, "title": _name(e), "username": getattr(e, "username", None), "kind": kind,
+                            "members": getattr(e, "participants_count", None)})
+            return out
+        return self.run(go())
+
+    @safe
+    def toggle_mute(self, chat_id, mute):
+        async def go():
+            e = await self._entity(chat_id)
+            await self.client(functions.account.UpdateNotifySettingsRequest(
+                peer=types.InputNotifyPeer(await self.client.get_input_entity(e)),
+                settings=types.InputPeerNotifySettings(mute_until=2**31 - 1 if mute else 0)))
+            return True
+        return self.run(go())
+
+    @safe
+    def clear_cache(self):
+        n = 0
+        for f in os.listdir(os.path.join(DATA, "cache")):
+            try: os.remove(os.path.join(DATA, "cache", f)); n += 1
+            except Exception: pass
+        return n
+
+    @safe
+    def open_data_dir(self):
+        if os.name == "nt": os.startfile(DATA)
+        return DATA
+
+    # ---------- live updates ----------
+    def _register(self):
+        c = self.client
+
+        @c.on(events.NewMessage())
+        async def on_new(ev):
+            m = ev.message
+            try: await m.get_sender()
+            except Exception: pass
+            d = self._msg(m)
+            if self.cfg.get("antirecall") and not d.get("service"):
+                self.store.put(ev.chat_id, d)
+            self.emit("new", {"chat": ev.chat_id, "msg": d})
+            if not m.out and self.cfg.get("notify"):
+                try:
+                    chat = await ev.get_chat()
+                    self._notify(_name(chat), (d.get("sender") + ": " if ev.is_group and d.get("sender") else "") + (d.get("text") or "[媒体]"), ev.chat_id)
+                except Exception:
+                    pass
+
+        @c.on(events.MessageEdited())
+        async def on_edit(ev):
+            d = self._msg(ev.message)
+            n = len(self.store.put(ev.chat_id, d)) if self.cfg.get("antirecall") else 0
+            d["edited_count"] = n
+            self.emit("edit", {"chat": ev.chat_id, "msg": d})
+
+        @c.on(events.MessageDeleted())
+        async def on_del(ev):
+            if self.cfg.get("antirecall"):
+                hit = self.store.mark_deleted(ev.chat_id, ev.deleted_ids)
+                self.emit("deleted", {"items": [[c_, i] for c_, i in hit], "chat": ev.chat_id, "ids": ev.deleted_ids, "keep": True})
+            else:
+                self.emit("deleted", {"chat": ev.chat_id, "ids": ev.deleted_ids, "keep": False})
+
+        @c.on(events.UserUpdate())
+        async def on_user(ev):
+            if ev.typing:
+                self.emit("typing", {"chat": ev.chat_id, "user": ev.user_id})
+            elif ev.online is not None:
+                self.emit("status", {"user": ev.user_id, "online": ev.online})
+
+    def _notify(self, title, body, chat_id):
+        self.emit("notify", {"title": title, "body": body[:140], "chat": chat_id})
+
+    @safe
+    def toast(self, title, body):
+        if os.name != "nt": return False
+        from windows_toasts import Toast, WindowsToaster
+        t = Toast(); t.text_fields = [title, body[:140]]
+        WindowsToaster(APP).show_toast(t)
+        return True
