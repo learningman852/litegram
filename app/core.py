@@ -40,8 +40,8 @@ DEFAULT_CFG = {
     "antirecall": True,
     "translate_to": "zh-CN",
     "theme": "light", "accent": "#3b82f6", "notify": True, "notify_mentions": True, "auto_update": True, "auto_install": True,
-    "ai": {"enabled": False, "provider": "deepseek", "base_url": "https://api.deepseek.com", "model": "deepseek-chat",
-           "api_key": "", "use_proxy": False, "action": "collapse", "in_feed": True}, "close_to_tray": True, "send_translate_to": "en", "auto_tr_chats": [],
+    "ai": {"enabled": False, "provider": "jev", "base_url": "https://api.typesafe.ai/v1/systemone", "model": "jev-latest",
+           "api_key": "", "use_proxy": True, "action": "collapse", "in_feed": True, "threshold": 0.7}, "close_to_tray": True, "send_translate_to": "en", "auto_tr_chats": [],
 }
 
 
@@ -1359,6 +1359,10 @@ class Core:
             k = f"{chat_id}:{it['id']}"
             if k in c: out[str(it["id"])] = c[k]
             elif (it.get("text") or "").strip(): todo.append(it)
+        if a.get("provider") == "jev":
+            out.update(self._ai_jev(a, chat_id, todo, chat_title, c))
+            if todo: self._ai_save()
+            return out
         for i in range(0, len(todo), 25):
             batch = todo[i:i + 25]
             body = "\n".join(f"[id={x['id']}] " + x["text"].replace("\n", " ")[:600] for x in batch)
@@ -1383,6 +1387,37 @@ class Core:
                 v = x["id"] in ads
                 c[f"{chat_id}:{x['id']}"] = v; out[str(x["id"])] = v
         if todo: self._ai_save()
+        return out
+
+    JEV_Q = "Is this Telegram message an advertisement, spam or self-promotion? (这条 Telegram 消息是广告、引流或垃圾推广吗？)"
+    JEV_CRIT = {"true": "Promotes another channel/group/bot, asks to add contacts, sells accounts/top-ups/invoices/courses, gambling, porn funnels, crypto pump calls, paid tasks, sponsor ads, referral or invite codes (推广频道/群/机器人、引流加好友、代充代开卖号、博彩、色情引流、喊单、刷单、赞助、邀请码拉新)",
+                "false": "Normal chat, questions, news, the channel's own regular content, ordinary link sharing (正常聊天、提问、新闻、频道自己的正常内容、普通分享)"}
+
+    def _ai_jev(self, a, chat_id, todo, chat_title, cache):
+        """TypeSafe Jev (System One): one Noul per message, many messages per request, calibrated probability."""
+        import requests
+        px = self._proxy_url() if a.get("use_proxy") else None
+        thr = float(a.get("threshold") or 0.7)
+        out = {}
+        for i in range(0, len(todo), 40):
+            batch = todo[i:i + 40]
+            qs = {f"m{x['id']}": {"type": "noul", "criteria": self.JEV_CRIT,
+                                  "instructions": {"message": x["text"][:800], "question": self.JEV_Q}} for x in batch}
+            r = requests.post(a.get("base_url") or "https://api.typesafe.ai/v1/systemone", timeout=30,
+                              proxies={"http": px, "https": px} if px else None,
+                              headers={"Authorization": f"Bearer {a['api_key']}", "Content-Type": "application/json"},
+                              json={"model": a.get("model") or "jev-latest",
+                                    "state": {"source": chat_title or "Telegram group or channel",
+                                              "task": "Judge each message on its own."},
+                                    "questions": qs})
+            if r.status_code != 200:
+                raise Exception(f"Jev 接口返回 {r.status_code}：{r.text[:200]}")
+            ans = r.json().get("answers", {})
+            for x in batch:
+                p = (ans.get(f"m{x['id']}") or {}).get("noul")
+                v = bool(p is not None and p >= thr)
+                cache[f"{chat_id}:{x['id']}"] = v; out[str(x["id"])] = v
+            log(f"jev {len(batch)} msgs, ads={sum(1 for x in batch if out[str(x['id'])])}, tokens={r.json().get('usage')}")
         return out
 
     @safe

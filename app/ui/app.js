@@ -512,7 +512,7 @@ async function aiMark(m, isAd) {
   const chat = m.chat || S.cur.id; AI.res.set(`${chat}:${m.id}`, isAd); await tryCall('ai_mark', chat, m.id, isAd);
   toast(isAd ? '已标为广告' : '已标为不是广告', '以后这条不再判断'); renderMsgs();
 }
-const AI_PRESETS = { deepseek: ['https://api.deepseek.com', 'deepseek-chat', false], openai: ['https://api.openai.com/v1', 'gpt-4o-mini', true], custom: ['', '', false] };
+const AI_PRESETS = { jev: ['https://api.typesafe.ai/v1/systemone', 'jev-latest', true], deepseek: ['https://api.deepseek.com', 'deepseek-chat', false], openai: ['https://api.openai.com/v1', 'gpt-4o-mini', true], custom: ['', '', false] };
 
 // ---------- translation (Turrit-style) ----------
 const autoTrOn = id => (S.cfg.auto_tr_chats || []).includes(id);
@@ -1024,14 +1024,15 @@ function drawSet() {
     <div class="card">${opt('s-feed-muted', '频道动态里包含已静音的频道', '默认不显示静音频道的更新', S.cfg.feed_include_muted)}</div>
     <p class="muted small">本客户端只在你点开时加载图片缩略图，文件从不自动下载，不怕木马自动下载。</p>`;
   } else if (setTab === 'ai') {
-    const a = { enabled: false, provider: 'deepseek', base_url: 'https://api.deepseek.com', model: 'deepseek-chat', api_key: '', use_proxy: false, action: 'collapse', in_feed: true, ...(draft.ai || {}) };
-    h = `<h2>AI 识别广告</h2><p class="desc">关键词抓不住的软广、引流、喊单，交给大模型判断。只看群和频道里的文字消息，私聊不发送；每条只判断一次，结果存在本机。用的是你自己的 API Key，费用很低（DeepSeek 大约几分钱能判断上千条）。</p>
+    const a = { enabled: false, provider: 'jev', base_url: 'https://api.typesafe.ai/v1/systemone', model: 'jev-latest', api_key: '', use_proxy: true, action: 'collapse', in_feed: true, threshold: 0.7, ...(draft.ai || {}) };
+    h = `<h2>AI 识别广告</h2><p class="desc">关键词抓不住的软广、引流、喊单交给 AI 判断。默认用 TypeSafe 的 Jev：专门做「是/否」判断的模型，一次请求判断几十条、约 0.1 秒，每百万字符只要几分钱；也能换成 DeepSeek 或 OpenAI。只看群和频道里的文字，私聊不发送；每条只判断一次，结果存在本机。</p>
     <div class="card">${opt('s-ai-on', '启用 AI 识别广告', '打开聊天和频道动态时，自动判断新消息', a.enabled)}${opt('s-ai-feed', '频道动态里也识别', '', a.in_feed !== false)}</div>
     <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:12px">
-      <div class="row2" style="margin:0;grid-template-columns:1fr 1fr"><label>服务商<select id="s-ai-prov"><option value="deepseek" ${a.provider === 'deepseek' ? 'selected' : ''}>DeepSeek（国内直连）</option><option value="openai" ${a.provider === 'openai' ? 'selected' : ''}>OpenAI（走代理）</option><option value="custom" ${a.provider === 'custom' ? 'selected' : ''}>自定义（兼容 OpenAI 接口）</option></select></label>
+      <div class="row2" style="margin:0;grid-template-columns:1fr 1fr"><label>服务商<select id="s-ai-prov"><option value="jev" ${a.provider === 'jev' ? 'selected' : ''}>TypeSafe Jev（推荐：快、便宜，走代理）</option><option value="deepseek" ${a.provider === 'deepseek' ? 'selected' : ''}>DeepSeek（国内直连）</option><option value="openai" ${a.provider === 'openai' ? 'selected' : ''}>OpenAI（走代理）</option><option value="custom" ${a.provider === 'custom' ? 'selected' : ''}>自定义（兼容 OpenAI 接口）</option></select></label>
       <label>判定为广告后<select id="s-ai-act"><option value="collapse" ${a.action === 'collapse' ? 'selected' : ''}>折叠成一行</option><option value="hide" ${a.action === 'hide' ? 'selected' : ''}>直接隐藏</option></select></label></div>
       <label>API Key<input id="s-ai-key" type="password" value="${esc(a.api_key)}" placeholder="sk-..."></label>
       <div class="row2" style="margin:0"><label>模型<input id="s-ai-model" value="${esc(a.model)}"></label><label>接口地址<input id="s-ai-url" value="${esc(a.base_url)}"></label></div>
+      <label>判定阈值（Jev 返回广告概率，高于这个才算广告）<select id="s-ai-thr">${[['0.5', '0.5 宽松，多抓'], ['0.7', '0.7 推荐'], ['0.85', '0.85 严格，少误杀']].map(([k, n]) => `<option value="${k}" ${String(a.threshold || 0.7) === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       <label class="switch-line" style="font-size:13px"><span>请求走上面「网络」里的代理</span><input type="checkbox" id="s-ai-px" class="switch" ${a.use_proxy ? 'checked' : ''}></label>
       <div><button class="btn small" id="s-ai-test">测试连接</button> <span class="muted small" id="s-ai-msg"></span></div>
     </div>
@@ -1106,7 +1107,7 @@ function readSet() {
     $$('[data-r]').forEach(el => f.rules[el.dataset.r].pattern = el.value.trim());
     $$('[data-rx]').forEach(el => f.rules[el.dataset.rx].regex = el.checked);
     $$('[data-ra]').forEach(el => f.rules[el.dataset.ra].action = el.value);
-  } else if (setTab === 'ai') draft.ai = { enabled: v('s-ai-on').checked, in_feed: v('s-ai-feed').checked, provider: v('s-ai-prov').value, action: v('s-ai-act').value, api_key: v('s-ai-key').value.trim(), model: v('s-ai-model').value.trim(), base_url: v('s-ai-url').value.trim(), use_proxy: v('s-ai-px').checked };
+  } else if (setTab === 'ai') draft.ai = { enabled: v('s-ai-on').checked, in_feed: v('s-ai-feed').checked, provider: v('s-ai-prov').value, action: v('s-ai-act').value, api_key: v('s-ai-key').value.trim(), model: v('s-ai-model').value.trim(), base_url: v('s-ai-url').value.trim(), use_proxy: v('s-ai-px').checked, threshold: Number(v('s-ai-thr').value) };
   else if (setTab === 'ghost') draft.ghost = { no_read: v('s-g-read').checked, no_typing: v('s-g-type').checked, offline: v('s-g-off').checked };
   else if (setTab === 'shield') draft.antirecall = v('s-ar').checked;
   else if (setTab === 'look') { draft.theme = v('s-dark').checked ? 'dark' : 'light'; draft.notify = v('s-notify').checked; draft.notify_mentions = v('s-notify-at').checked; draft.folder_layout = v('s-flayout').value; }
