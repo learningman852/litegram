@@ -1035,25 +1035,38 @@ class Core:
         return new
 
     def _apply_update(self, new, relaunch=True):
+        """Write a small batch file that waits for us to exit, installs/replaces, then relaunches.
+        Does not rely on Inno's postinstall entry (that silently didn't fire for some users)."""
         exe = sys.executable
         pid = os.getpid()
-        bat = os.path.join(tempfile.gettempdir(), "litegram_update.bat")
-        wait = f""":wait
-tasklist /FI "PID eq {pid}" | find "{pid}" >nul && (timeout /t 1 /nobreak >nul & goto wait)
-"""
+        tmp = tempfile.gettempdir()
+        bat = os.path.join(tmp, "litegram_update.bat")
+        ulog = os.path.join(DATA, "update.log")
+        sleep1 = "ping -n 2 127.0.0.1 >nul"  # `timeout` fails without a console
+        lines = ["@echo off", "chcp 65001 >nul", f'echo [%date% %time%] start pid={pid} >> "{ulog}"',
+                 "set w=0", ":wait",
+                 f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul || goto go',
+                 f"{sleep1}", "set /a w+=1", "if %w% lss 30 goto wait",
+                 f'taskkill /F /PID {pid} >nul 2>&1', ":go", f"{sleep1}"]
         if self._installed():
-            # Inno postinstall entry relaunches the app after a /SILENT install; /VERYSILENT skips it? No: postinstall runs unless skipifsilent.
-            body = f'"{new}" /SILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL\n' if relaunch else \
-                   f'"{new}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /NORUN\n'
+            lines += [f'echo [%date% %time%] running setup >> "{ulog}"',
+                      f'start "" /wait "{new}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /NORUN /CLOSEAPPLICATIONS',
+                      f'echo [%date% %time%] setup exit %errorlevel% >> "{ulog}"']
         else:
-            body = f"""set n=0
-:retry
-move /y "{new}" "{exe}" >nul 2>&1 || (set /a n+=1 & timeout /t 1 /nobreak >nul & if %n% lss 15 goto retry)
-""" + (f'start "" "{exe}"\n' if relaunch else "")
-        with open(bat, "w", encoding="gbk", errors="ignore") as f:
-            f.write("@echo off\n" + wait + body + 'del "%~f0"\n')
-        subprocess.Popen(["cmd", "/c", bat], creationflags=0x08000000 | 0x00000008, close_fds=True)
-        log(f"apply update {new} relaunch={relaunch}")
+            lines += ["set n=0", ":retry", f'move /y "{new}" "{exe}" >nul 2>&1 && goto moved',
+                      "set /a n+=1", f"{sleep1}", "if %n% lss 20 goto retry",
+                      f'echo [%date% %time%] move failed >> "{ulog}"', ":moved"]
+        if relaunch:
+            lines += [f'echo [%date% %time%] relaunch >> "{ulog}"', f'start "" "{exe}"']
+        lines += ['del "%~f0"']
+        with open(bat, "w", encoding="utf-8") as f:
+            f.write("\r\n".join(lines) + "\r\n")
+        flags = 0x08000000 | 0x00000200  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+        try:
+            subprocess.Popen(["cmd", "/c", bat], creationflags=flags | 0x01000000, close_fds=True)  # + BREAKAWAY_FROM_JOB
+        except OSError:
+            subprocess.Popen(["cmd", "/c", bat], creationflags=flags, close_fds=True)
+        log(f"apply update {new} relaunch={relaunch} installed={self._installed()}")
 
     def _exit_soon(self):
         def bye():
