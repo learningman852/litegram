@@ -937,7 +937,7 @@ function drawSet() {
     <div class="card"><div class="opt"><div class="ot"><b>LiteGram v${esc(S.ver || '')}</b><small id="upd-status">基于 Telethon · 界面 WebView2</small></div><button class="btn small primary" id="s-check-upd">检查更新</button></div>
     <div class="opt"><div class="ot"><b>自动检查更新</b><small>启动时和每 6 小时检查一次</small></div><input type="checkbox" class="switch" id="s-auto-upd" ${S.cfg.auto_update !== false ? 'checked' : ''}></div>
     <div class="opt"><div class="ot"><b>自动下载并安装</b><small>后台悄悄下载，退出时自动装好；关掉则每次弹窗问你</small></div><input type="checkbox" class="switch" id="s-auto-ins" ${S.cfg.auto_install !== false ? 'checked' : ''}></div>
-    <div class="opt"><div class="ot"><b>关闭窗口时最小化到托盘</b><small>右下角托盘图标常驻，有未读时带红点；右键托盘图标可退出</small></div><input type="checkbox" class="switch" id="s-tray" ${S.cfg.close_to_tray !== false ? 'checked' : ''}></div></div>`;
+    <div class="opt"><div class="ot"><b>关闭窗口时最小化到托盘</b><small>右下角托盘图标常驻（不显示红点，鼠标悬停可看未读数）；右键托盘图标可退出</small></div><input type="checkbox" class="switch" id="s-tray" ${S.cfg.close_to_tray !== false ? 'checked' : ''}></div></div>`;
   }
   const dirty = ['filter', 'ghost', 'shield', 'look', 'net'].includes(setTab);
   b.innerHTML = `<button class="icon-btn close-x" id="set-close">${ICON.x}</button>` + h + (dirty ? `<div class="set-foot"><button class="btn ghost" id="set-cancel">取消</button><button class="btn primary" id="set-save">保存</button></div>` : '');

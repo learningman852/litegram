@@ -21,7 +21,7 @@ class Tray:
 
     def _image(self):
         im = self.base.copy()
-        if self.unread:
+        if self.unread and self.core.cfg.get("tray_badge", False):  # off: user doesn't want the red dot
             d = ImageDraw.Draw(im)
             d.ellipse([34, 0, 63, 29], fill=(239, 68, 68, 255), outline=(255, 255, 255, 255), width=3)
         return im
