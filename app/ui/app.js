@@ -4,8 +4,9 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const COLORS = [['#ff885e', '#ff516a'], ['#ffcd6a', '#ffa85c'], ['#82b1ff', '#665fff'], ['#a0de7e', '#54cb68'], ['#53edd6', '#28c9b7'], ['#72d5fd', '#2a9ef1'], ['#e0a2f3', '#d669ed']];
-const grad = id => { const c = COLORS[Math.abs(Number(String(id).slice(-6))) % 7]; return `linear-gradient(135deg,${c[0]},${c[1]})`; };
-const nameColor = id => COLORS[Math.abs(Number(String(id).slice(-6))) % 7][1];
+const colorIdx = id => { const n = Math.abs(parseInt(String(id ?? '').slice(-6), 10)); return Number.isFinite(n) ? n % 7 : 0; };
+const grad = id => { const c = COLORS[colorIdx(id)]; return `linear-gradient(135deg,${c[0]},${c[1]})`; };
+const nameColor = id => COLORS[colorIdx(id)][1];
 const initials = t => { const s = String(t || '?').trim(); const c = [...s][0] || '?'; if (/[\u3400-\u9fff\uac00-\ud7af\u3040-\u30ff]/.test(c) || /\p{Extended_Pictographic}/u.test(c)) return c; const w = s.split(/\s+/).filter(x => /^[\p{L}\p{N}]/u.test(x)); return ((w[0] || s)[0] + (w[1] && /^[A-Za-z0-9]/.test(w[1]) ? w[1][0] : '')).toUpperCase(); };
 const fmtSize = b => !b ? '' : b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(1) + ' KB' : b < 1073741824 ? (b / 1048576).toFixed(1) + ' MB' : (b / 1073741824).toFixed(2) + ' GB';
 const fmtDur = s => { s = Math.floor(s || 0); if (!s) return ''; const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
@@ -907,12 +908,16 @@ function renderComments(toBottom) {
   const box = $('#cmt-list'); if (!box) return;
   const vis = CM.list.filter(m => !m.service && !(filterOf({ ...m }, 'group') || {}).action);
   $('#cmt-count').textContent = vis.length ? `${vis.length} 条` : '';
-  box.innerHTML = vis.map(m => `<div class="cmt"><div>${avatarHTML(m.sender_id, m.sender, 'sm')}</div><div class="cmt-b"><div class="cmt-n"><b style="color:${nameColor(m.sender_id)}">${esc(m.sender || '匿名')}</b><small>${new Date(m.date).toDateString() === new Date().toDateString() ? hm(new Date(m.date)) : dlgTime(m.date) + ' ' + hm(new Date(m.date))}</small></div>
-    ${m.reply_to && m.reply_to !== CM.post ? (() => { const r = CM.list.find(x => x.id === m.reply_to); return r ? `<div class="rq"><div><b>${esc(r.sender || '')}</b><span>${esc((r.text || '').slice(0, 60))}</span></div></div>` : ''; })() : ''}
-    ${m.media && ['photo', 'video', 'gif'].includes(m.media.kind) ? `<div class="media-box skeleton cmt-media" data-media="${m.chat}:${m.id}" data-open="${m.media.kind === 'photo' ? 1 : 0}"></div>` : m.media && m.media.kind === 'sticker' ? `<span style="font-size:42px">${esc(m.media.emoji || '🎭')}</span>` : ''}
-    ${m.text ? `<div class="text">${linkify(m.text, m.entities)}</div>` : ''}</div></div>`).join('') || '<p class="muted small" style="padding:30px 0;text-align:center">还没有评论，来抢沙发</p>';
+  const one = m => { try { return cmtHTML(m); } catch (e) { console.error(e); return ''; } };
+  box.innerHTML = vis.map(one).join('') || '<p class="muted small" style="padding:30px 0;text-align:center">还没有评论，来抢沙发</p>';
   observeAvatars(box); $$('[data-media]', box).forEach(b => S.media.has(b.dataset.media) ? loadMedia(b) : mObs.observe(b));
   if (toBottom) box.scrollTop = box.scrollHeight;
+}
+function cmtHTML(m) {
+  return `<div class="cmt"><div>${avatarHTML(m.sender_id, m.sender, 'sm')}</div><div class="cmt-b"><div class="cmt-n"><b style="color:${nameColor(m.sender_id)}">${esc(m.sender || '匿名')}</b><small>${new Date(m.date).toDateString() === new Date().toDateString() ? hm(new Date(m.date)) : dlgTime(m.date) + ' ' + hm(new Date(m.date))}</small></div>
+    ${m.reply_to && m.reply_to !== CM.post ? (() => { const r = CM.list.find(x => x.id === m.reply_to); return r ? `<div class="rq"><div><b>${esc(r.sender || '')}</b><span>${esc((r.text || '').slice(0, 60))}</span></div></div>` : ''; })() : ''}
+    ${m.media && ['photo', 'video', 'gif'].includes(m.media.kind) ? `<div class="media-box skeleton cmt-media" data-media="${m.chat}:${m.id}" data-open="${m.media.kind === 'photo' ? 1 : 0}"></div>` : m.media && m.media.kind === 'sticker' ? `<span style="font-size:42px">${esc(m.media.emoji || '🎭')}</span>` : ''}
+    ${m.text ? `<div class="text">${linkify(m.text, m.entities)}</div>` : ''}</div></div>`;
 }
 async function sendComment() {
   const ta = $('#cmt-input'), t = ta.value.trim(); if (!t) return; ta.value = '';
