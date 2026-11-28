@@ -341,3 +341,23 @@ body.rail-mode .fold-rail{display:flex} body.rail-mode .folders{display:none}
 .text,.sname,.fwd,.rq,.webp,.fb-name,.fb-sub,.fc-text,.kv-row b,.hist-item,.tr{user-select:text;-webkit-user-select:text;cursor:text}
 .meta,.day,.avatar,.dlg,.folder,.rail-item,button{user-select:none;-webkit-user-select:none}
 ::selection{background:color-mix(in srgb,var(--accent) 35%,transparent)}
+
+/* playlist v2: big previews, no text */
+.pl-list{width:340px}
+.pll-items{display:flex;flex-direction:column;gap:10px;padding:4px 12px 14px}
+.pll-item{padding:0;border-radius:14px;display:block;border:2px solid transparent;transition:border-color .15s,transform .12s}
+.pll-item:hover{background:none;transform:scale(1.015)} .pll-item.on{background:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 30%,transparent)}
+.pll-thumb{width:100%;height:auto;aspect-ratio:16/9;border-radius:12px;background-color:#ffffff10;background-size:cover;background-position:center}
+.pll-thumb .bar{height:4px;border-radius:0 0 0 12px}
+
+/* player loading: right-sized frame, poster + custom spinner instead of the tiny native box */
+.pl-frame{position:relative;border-radius:14px;overflow:hidden;box-shadow:0 30px 90px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.06);background:#000 center/cover no-repeat;flex:none}
+.pl-frame video{width:100%!important;height:100%!important;max-width:none;max-height:none;border-radius:0;box-shadow:none;display:block;object-fit:contain;background:transparent}
+.pl-frame.loading video{opacity:0}
+.pl-loader{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#fff;font-size:13px;background:rgba(0,0,0,.25);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.pl-frame.loading .pl-loader,.pl-frame.buffering .pl-loader{display:flex}
+.pl-frame.buffering .pl-loader{background:transparent;backdrop-filter:none;pointer-events:none}
+.pl-spin{width:44px;height:44px;border-radius:50%;border:3px solid rgba(255,255,255,.18);border-top-color:#fff;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.player:fullscreen .pl-frame{border-radius:0;box-shadow:none}
+.pl-frame{background-color:rgba(0,0,0,.35)}.pl-frame:not(.loading){background-color:#000}

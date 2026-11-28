@@ -8,7 +8,7 @@ const grad = id => { const c = COLORS[Math.abs(Number(String(id).slice(-6))) % 7
 const nameColor = id => COLORS[Math.abs(Number(String(id).slice(-6))) % 7][1];
 const initials = t => { const s = String(t || '?').trim(); const c = [...s][0] || '?'; if (/[\u3400-\u9fff\uac00-\ud7af\u3040-\u30ff]/.test(c) || /\p{Extended_Pictographic}/u.test(c)) return c; const w = s.split(/\s+/).filter(x => /^[\p{L}\p{N}]/u.test(x)); return ((w[0] || s)[0] + (w[1] && /^[A-Za-z0-9]/.test(w[1]) ? w[1][0] : '')).toUpperCase(); };
 const fmtSize = b => !b ? '' : b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(1) + ' KB' : b < 1073741824 ? (b / 1048576).toFixed(1) + ' MB' : (b / 1073741824).toFixed(2) + ' GB';
-const fmtDur = s => s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '';
+const fmtDur = s => { s = Math.floor(s || 0); if (!s) return ''; const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
 const pad = n => String(n).padStart(2, '0');
 const hm = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 function dlgTime(iso) {
@@ -592,7 +592,7 @@ async function playVideo(btn) {
   const id = Number(btn.dataset.play), kind = btn.dataset.kind;
   if (kind === 'gif' || kind === 'round') return playInline(btn);
   // playlist = the videos loaded in this chat, oldest -> newest
-  const list = S.msgs.filter(m => m.media && m.media.kind === 'video').map(m => ({ id: m.id, chat: S.cur.id, title: m.media.name || (m.text || '').split('\n')[0].slice(0, 80) || '视频 ' + m.id, duration: m.media.duration, size: m.media.size, chatTitle: S.cur.title }));
+  const list = S.msgs.filter(m => m.media && m.media.kind === 'video').map(m => ({ id: m.id, chat: S.cur.id, title: m.media.name || (m.text || '').split('\n')[0].slice(0, 80) || '视频 ' + m.id, duration: m.media.duration, size: m.media.size, w: m.media.w, h: m.media.h, chatTitle: S.cur.title }));
   const i = list.findIndex(v => v.id === id);
   openPlayer(list, i < 0 ? 0 : i);
 }
@@ -624,6 +624,10 @@ async function playAt(i) {
   $('#pl-title').textContent = v.title;
   $('#pl-sub').textContent = [v.chatTitle, fmtSize(v.size), `${i + 1}/${P.list.length}`].filter(Boolean).join(' · ');
   $('#pl-prev').disabled = i === 0; $('#pl-next').disabled = i === P.list.length - 1;
+  const fr = $('#pl-frame'), th = S.media.get(vkey(v));
+  P.ar = v.w && v.h ? v.w / v.h : 16 / 9; fitFrame();
+  fr.style.backgroundImage = th ? `url(${th})` : ''; fr.classList.add('loading'); fr.classList.remove('buffering');
+  $('#pl-loadtxt').textContent = '正在缓冲…';
   vid.src = `${base}/v/${v.chat}/${v.id}`;
   renderPlaylist();
   vid.playbackRate = Number($('#pl-speed').value);
@@ -638,15 +642,31 @@ async function playAt(i) {
   vid.onerror = () => plToast(`这个格式浏览器内核播不了（常见于 MKV/HEVC）。<button id="pl-dl2">下载后用本地播放器打开</button>`, 0) || ($('#pl-dl2') && ($('#pl-dl2').onclick = () => download2(v)));
   vid.play().catch(() => {});
 }
+function fitFrame() {
+  const st = $('#pl-stage'), fr = $('#pl-frame'); if (!st || !fr) return;
+  const cs = getComputedStyle(st), W = st.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), H = st.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  const ar = P.ar || 16 / 9; let w = W, h = W / ar; if (h > H) { h = H; w = H * ar; }
+  fr.style.width = Math.max(200, w | 0) + 'px'; fr.style.height = Math.max(120, h | 0) + 'px';
+}
+window.addEventListener('resize', () => { if (!$('#player').classList.contains('hidden')) fitFrame(); });
+document.addEventListener('fullscreenchange', () => setTimeout(fitFrame, 50));
 function renderPlaylist() {
   const box = $('#pll-items'); if (!box || $('#pl-list').classList.contains('hidden')) return;
   $('#pll-count').textContent = `${P.i + 1} / ${P.list.length}`;
   box.innerHTML = P.list.map((v, i) => {
     const w = (P.watch || {})[vkey(v)], pct = w && w.dur ? Math.min(100, w.pos / w.dur * 100) : 0, th = S.media.get(vkey(v));
-    return `<div class="pll-item ${i === P.i ? 'on' : ''}" data-pi="${i}"><span class="pll-idx">${i === P.i ? '▶' : i + 1}</span><div class="pll-thumb" style="${th ? `background-image:url(${th})` : ''}">${th ? '' : ICON.play}${pct ? `<span class="bar" style="width:${w.done ? 100 : pct}%"></span>` : ''}</div><div class="pll-t"><b>${esc(v.title)}</b><small>${[v.duration ? fmtDur(v.duration) : '', fmtSize(v.size), w && w.done ? '已看完' : ''].filter(Boolean).join(' · ')}</small></div></div>`;
+    return `<div class="pll-item ${i === P.i ? 'on' : ''}" data-pi="${i}" title="${esc(v.title)}"><div class="pll-thumb ${th ? '' : 'skeleton'}" data-pth="${vkey(v)}" style="${th ? `background-image:url(${th})` : ''}">${pct ? `<span class="bar" style="width:${w.done ? 100 : pct}%"></span>` : ''}</div></div>`;
   }).join('');
+  $$('[data-pth]', box).forEach(el => { if (!S.media.has(el.dataset.pth)) pthObs.observe(el); });
   box.querySelector('.pll-item.on')?.scrollIntoView({ block: 'nearest' });
 }
+const pthObs = new IntersectionObserver(es => es.forEach(async e => {
+  if (!e.isIntersecting) return; pthObs.unobserve(e.target);
+  const key = e.target.dataset.pth, [c, i] = key.split(':').map(Number);
+  let url = S.media.get(key);
+  if (url === undefined) { const r = await API.media(c, i); url = r && r.ok ? r.data : null; if (r && r.ok) S.media.set(key, url); }
+  e.target.classList.remove('skeleton'); if (url) e.target.style.backgroundImage = `url(${url})`;
+}), { root: null, rootMargin: '200px' });
 function togglePlaylist(force) {
   const el = $('#pl-list'), show = force ?? el.classList.contains('hidden');
   el.classList.toggle('hidden', !show); if (show) renderPlaylist();
@@ -673,7 +693,13 @@ function bindPlayer() {
   $('#pl-stage').addEventListener('click', e => { if (e.target.id === 'pl-stage' || e.target.id === 'pl-glow') closePlayer(); });
   // ambient glow: sample the poster/frame colour
   const glow = () => { try { const c = document.createElement('canvas'); c.width = c.height = 8; const x = c.getContext('2d'); x.drawImage(vid, 0, 0, 8, 8); const d = x.getImageData(0, 0, 8, 8).data; let r = 0, g = 0, b = 0; for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; } const n = d.length / 4; $('#pl-glow').style.background = `rgb(${r / n | 0},${g / n | 0},${b / n | 0})`; } catch {} };
-  vid.addEventListener('loadeddata', glow); setInterval(() => { if (!pl.classList.contains('hidden') && !vid.paused) glow(); }, 3000);
+  vid.addEventListener('loadeddata', glow);
+  const fr = $('#pl-frame');
+  vid.addEventListener('loadedmetadata', () => { if (vid.videoWidth && vid.videoHeight) { P.ar = vid.videoWidth / vid.videoHeight; fitFrame(); } });
+  vid.addEventListener('canplay', () => fr.classList.remove('loading', 'buffering'));
+  vid.addEventListener('playing', () => fr.classList.remove('loading', 'buffering'));
+  vid.addEventListener('waiting', () => { if (!fr.classList.contains('loading')) fr.classList.add('buffering'); });
+  vid.addEventListener('error', () => fr.classList.remove('loading', 'buffering')); setInterval(() => { if (!pl.classList.contains('hidden') && !vid.paused) glow(); }, 3000);
   vid.addEventListener('timeupdate', () => { if (Date.now() - P.saveT > 5000) { P.saveT = Date.now(); saveProgress(false); } });
   vid.addEventListener('pause', () => saveProgress(false));
   vid.addEventListener('progress', () => { try { const b = vid.buffered; if (b.length && vid.duration) $('#pl-buf').textContent = `已缓冲 ${Math.round(b.end(b.length - 1) / vid.duration * 100)}%`; } catch {} });

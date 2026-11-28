@@ -363,7 +363,8 @@ class Core:
         if m.gif: return {"kind": "gif"}
         if m.voice: return {"kind": "voice", "duration": getattr(m.file, "duration", 0)}
         if m.video_note: return {"kind": "round"}
-        if m.video: return {"kind": "video", "name": m.file.name, "size": m.file.size, "duration": getattr(m.file, "duration", 0)}
+        if m.video: return {"kind": "video", "name": m.file.name, "size": m.file.size, "duration": getattr(m.file, "duration", 0),
+                            "w": getattr(m.file, "width", 0) or 0, "h": getattr(m.file, "height", 0) or 0}
         if m.audio: return {"kind": "audio", "name": m.file.title or m.file.name, "performer": m.file.performer, "size": m.file.size}
         if m.document: return {"kind": "file", "name": m.file.name or "文件", "size": m.file.size, "mime": m.file.mime_type}
         if m.geo: return {"kind": "geo", "lat": m.geo.lat, "long": m.geo.long}
