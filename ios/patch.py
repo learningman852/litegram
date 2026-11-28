@@ -32,4 +32,11 @@ cfg.update({"enable_siri": False, "enable_icloud": False, "is_appstore_build": "
 (root / "build-system/litegram-configuration.json").write_text(json.dumps(cfg, indent=2))
 done.append("litegram-configuration.json")
 
+# 4) upstream's fake provisioning profiles expire; use re-signed copies with a later ExpirationDate
+import shutil
+here = pathlib.Path(__file__).resolve().parent / "profiles"
+for f in here.glob("*.mobileprovision"):
+    shutil.copy(f, root / "build-system/fake-codesigning/profiles" / f.name)
+done.append(f"{len(list(here.glob('*.mobileprovision')))} fresh profiles")
+
 print("LiteGram patches applied:", ", ".join(done))
