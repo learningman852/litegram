@@ -33,6 +33,13 @@ jobs:
           sudo xcode-select -s /Applications/Xcode_$XCODE_VERSION.app/Contents/Developer
           xcodebuild -version
 
+      - name: Bazel cache
+        uses: actions/cache@v4
+        with:
+          path: /Users/runner/telegram-bazel-cache
+          key: tg-bazel-${{ hashFiles('ios/UPSTREAM') }}-${{ github.run_id }}
+          restore-keys: tg-bazel-${{ hashFiles('ios/UPSTREAM') }}-
+
       - name: Apply LiteGram patches
         run: |
           cd /Users/Shared/telegram-ios
@@ -48,13 +55,15 @@ jobs:
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
           python3 -u build-system/Make/Make.py \
             --bazelUserRoot="/private/var/tmp/_bazel_containerhost" \
+            --cacheDir="/Users/runner/telegram-bazel-cache" \
             build \
             --configurationPath="build-system/litegram-configuration.json" \
             --codesigningInformationPath=build-system/fake-codesigning \
             --configuration=release_arm64 \
             --buildNumber="$BUILD_NUMBER"
           mkdir -p $GITHUB_WORKSPACE/out
-          cp bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa $GITHUB_WORKSPACE/out/LiteGram-iOS.ipa
+          IPA=$(ls bazel-bin/Telegram/Telegram.ipa bazel-out/*/bin/Telegram/Telegram.ipa 2>/dev/null | head -1)
+          cp "$IPA" $GITHUB_WORKSPACE/out/LiteGram-iOS.ipa
           ls -la $GITHUB_WORKSPACE/out
 
       - name: Release
