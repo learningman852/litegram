@@ -1284,6 +1284,34 @@ class Core:
         return False
 
     @safe
+    def set_titlebar(self, dark, caption="", text=""):
+        """Match the native Windows title bar to the app theme (dark mode + Win11 caption colour)."""
+        if os.name != "nt": return False
+        import ctypes
+        from ctypes import wintypes
+        user32, dwm = ctypes.windll.user32, ctypes.windll.dwmapi
+        hwnd = 0
+        try:
+            hwnd = int(self.window.native.Handle.ToInt64())
+        except Exception:
+            hwnd = user32.FindWindowW(None, self.window.title if self.window else APP)
+        if not hwnd: return False
+        val = ctypes.c_int(1 if dark else 0)
+        for attr in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE (new / pre-20H1)
+            if dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), attr, ctypes.byref(val), ctypes.sizeof(val)) == 0: break
+        def colorref(h):
+            h = h.lstrip("#"); r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+            return ctypes.c_int(r | (g << 8) | (b << 16))
+        try:
+            if caption: c = colorref(caption); dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), 35, ctypes.byref(c), 4)  # caption colour (Win11)
+            if text: c = colorref(text); dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), 36, ctypes.byref(c), 4)
+        except Exception:
+            pass
+        # force a non-client repaint (Windows 10 needs this)
+        user32.SetWindowPos(wintypes.HWND(hwnd), 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020)
+        return True
+
+    @safe
     def read_log(self, lines=300):
         try:
             with open(LOG_PATH, encoding="utf-8", errors="ignore") as f:

@@ -125,12 +125,21 @@ async function boot() {
   showAuth('connecting');
   await connectFlow();
 }
+function syncTitlebar() {
+  if (!API || !API.set_titlebar) return;
+  requestAnimationFrame(() => {
+    const cs = getComputedStyle(document.documentElement);
+    const toHex = c => { const m = c.trim().match(/^#([0-9a-f]{6})$/i); return m ? '#' + m[1] : ''; };
+    API.set_titlebar(S.cfg.theme === 'dark', toHex(cs.getPropertyValue('--panel-2')), toHex(cs.getPropertyValue('--text')));
+  });
+}
 function applyTheme() {
   document.documentElement.dataset.theme = S.cfg.theme;
   document.documentElement.style.setProperty('--accent', S.cfg.accent);
   const a2 = { '#3b82f6': '#6366f1', '#10b981': '#06b6d4', '#f43f5e': '#f97316', '#8b5cf6': '#ec4899', '#f59e0b': '#ef4444', '#0ea5e9': '#22c55e', '#64748b': '#334155' }[S.cfg.accent] || S.cfg.accent;
   document.documentElement.style.setProperty('--accent-2', a2);
   const b = $('#btn-theme'); if (b) b.innerHTML = S.cfg.theme === 'dark' ? ICON.sun : ICON.moon;
+  syncTitlebar();
 }
 
 // ---------- auth ----------
@@ -242,6 +251,27 @@ function defaultFolderIcon(f) {
   if (!f.include.length && !f.pinned.length && f.exclude_read && types.length >= 3) return 'bell';
   return 'folder';
 }
+function folderIconHTML(k, emo) {
+  const c = (S.cfg.folder_icons || {})[k];
+  if (c) return c.startsWith('i:') ? (ICON[c.slice(2)] || ICON.folder) : `<span class="emo">${esc(c)}</span>`;
+  if (emo) return `<span class="emo">${emo}</span>`;
+  return ICON[FOLDER_ICO[k] || defaultFolderIcon(S.tgFolders && S.tgFolders[k])] || ICON.folder;
+}
+const ICON_CHOICES = ['chats', 'folder', 'user', 'users', 'megaphone', 'bot', 'bell', 'film', 'music', 'globe', 'shield', 'database', 'hash', 'rss', 'archive', 'map'];
+const EMOJI_CHOICES = '💬 📢 🤖 👥 👤 ⭐ ❤️ 🔥 💼 🏠 🎮 🎬 🎵 📚 📰 💰 📈 🛒 ✈️ 🚗 🍔 ☕ 🐱 🐶 🌸 🌙 ☀️ ⚡ 🔒 🔔 📌 🎁 💡 🛠️ 💻 🖥️ 📱 🌐 🧲 🏴‍☠️ 🎯 🧪 📦 🗂️ ✅ 🆕 🔞 🏆'.split(' ');
+function folderIconPicker(k) {
+  const name = (FOLDERS.find(f => f[0] === k) || [, k])[1];
+  const cur = (S.cfg.folder_icons || {})[k] || '';
+  modalSmall(`<h2 style="font-size:17px">「${esc(name)}」的图标</h2><p class="muted small" style="margin-top:4px">只改这台电脑上的显示，不影响手机</p>
+    <div class="ip-grid">${ICON_CHOICES.map(i => `<button class="ip-cell ${cur === 'i:' + i ? 'on' : ''}" data-ic="i:${i}">${ICON[i]}</button>`).join('')}</div>
+    <div class="ip-grid">${EMOJI_CHOICES.map(e => `<button class="ip-cell emo ${cur === e ? 'on' : ''}" data-ic="${e}">${e}</button>`).join('')}</div>
+    <label style="margin-top:12px">或输入任意 emoji<input id="ip-custom" maxlength="8" placeholder="🙂" style="font-size:18px"></label>
+    <div style="display:flex;justify-content:space-between;gap:8px;margin-top:14px"><button class="btn ghost" id="ip-reset">恢复默认</button><button class="btn primary" id="ip-ok">使用输入的</button></div>`);
+  const save = async v => { S.cfg.folder_icons = { ...(S.cfg.folder_icons || {}) }; if (v) S.cfg.folder_icons[k] = v; else delete S.cfg.folder_icons[k]; await tryCall('save_config', { folder_icons: S.cfg.folder_icons }); closeModal(); renderFolders(); };
+  $$('.ip-cell').forEach(b => b.onclick = () => save(b.dataset.ic));
+  $('#ip-reset').onclick = () => save(null);
+  $('#ip-ok').onclick = () => { const v = $('#ip-custom').value.trim(); if (v) save(v); };
+}
 const FOLDER_ICO = { all: 'chats', unread: 'bell', user: 'user', group: 'users', channel: 'megaphone', bot: 'bot', archived: 'archive' };
 function renderFolders() {
   pushUnread();
@@ -250,7 +280,7 @@ function renderFolders() {
   document.body.classList.toggle('rail-mode', rail);
   if (rail) {
     $('#fold-rail').innerHTML = FOLDERS.map(([k, n, emo]) => { const c = k === 'archived' ? 0 : cnt(k);
-      return `<button class="rail-item ${S.folder === k ? 'on' : ''}" data-f="${k}" title="${esc(n)}"><span class="ri-ico">${emo ? `<span class="emo">${emo}</span>` : (ICON[FOLDER_ICO[k] || defaultFolderIcon(S.tgFolders && S.tgFolders[k])] || ICON.folder)}${c ? `<span class="ri-cnt">${c > 99 ? '99+' : c}</span>` : ''}</span><span class="ri-name">${esc(n)}</span></button>`; }).join('');
+      return `<button class="rail-item ${S.folder === k ? 'on' : ''}" data-f="${k}" title="${esc(n)}"><span class="ri-ico">${folderIconHTML(k, emo)}${c ? `<span class="ri-cnt">${c > 99 ? '99+' : c}</span>` : ''}</span><span class="ri-name">${esc(n)}</span></button>`; }).join('');
     $('#folders').innerHTML = '';
   } else {
     $('#fold-rail').innerHTML = '';
@@ -403,9 +433,9 @@ function msgHTML(m, prev, next) {
   if (m.translated) inner += `<div class="tr"><b>译文</b>${esc(m.translated)}</div>`;
   const metaBits = [];
   if (m.deleted) metaBits.push('<span class="del-tag">已撤回</span>');
-  if (m.edited_count) metaBits.push(`<span class="ed" data-hist="${m.id}">已编辑×${m.edited_count}</span>`); else if (m.edit_date) metaBits.push('已编辑');
-  if (m.views && !onlyMedia) metaBits.push(`${m.views >= 10000 ? (m.views / 10000).toFixed(1) + '万' : m.views} 次`);
-  metaBits.push(hm(new Date(m.date)));
+  if (m.edited_count) metaBits.push(`<span class="ed" data-hist="${m.id}">已编辑×${m.edited_count}</span>`); else if (m.edit_date) metaBits.push('<span>已编辑</span>');
+  if (m.views && !onlyMedia) metaBits.push(`<span>${m.views >= 10000 ? (m.views / 10000).toFixed(1) + '万' : m.views} 次</span>`);
+  metaBits.push(`<span>${hm(new Date(m.date))}</span>`);
   inner += `<span class="meta">${metaBits.join('')}</span>`;
   if (m.buttons && m.buttons.length) inner += `<div class="kb">${m.buttons.map(r => `<div class="kb-row">${r.map(b => `<button ${b.url ? `data-url="${esc(b.url)}"` : 'disabled'}>${esc(b.text)}</button>`).join('')}</div>`).join('')}</div>`;
   const av = isGroup && !m.out ? avatarHTML(m.sender_id, m.sender, 'sm') : '';
@@ -1095,7 +1125,12 @@ function bindStatic() {
   // sidebar
   $('#folders').oncontextmenu = e => { e.preventDefault(); showCtx(e.clientX, e.clientY, [{ icon: 'history', label: '重新同步分组', fn: async () => { await loadFolders(false); toast('分组已同步', `${Object.keys(S.tgFolders || {}).length} 个分组`); } }]); };
   $('#fold-rail').onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; S.folder = b.dataset.f; renderFolders(); renderDialogs(); };
-  $('#fold-rail').oncontextmenu = e => $('#folders').oncontextmenu(e);
+  $('#fold-rail').oncontextmenu = e => {
+    e.preventDefault(); const b = e.target.closest('[data-f]');
+    const items = [{ icon: 'history', label: '重新同步分组', fn: async () => { await loadFolders(false); toast('分组已同步', `${Object.keys(S.tgFolders || {}).length} 个分组`); } }];
+    if (b) items.unshift({ icon: 'palette', label: '更换图标…', fn: () => folderIconPicker(b.dataset.f) });
+    showCtx(e.clientX, e.clientY, items);
+  };
   $('#folders').addEventListener('wheel', e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); $('#folders').scrollLeft += e.deltaY; } }, { passive: false });
   $('#folders').onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; S.folder = b.dataset.f; renderFolders(); renderDialogs(); };
   $('#dlg-list').onclick = e => { const d = e.target.closest('.dlg'); if (!d) return; if (d.dataset.gid) { const id = Number(d.dataset.gid); const r = S.globalRes.find(x => x.id === id); if (!S.dialogs.some(x => x.id === id)) S.dialogs.push({ ...r, unread: 0, mentions: 0, last: '', date: null, has_photo: true, temp: true }); openChat(id); } else openChat(Number(d.dataset.id)); };
