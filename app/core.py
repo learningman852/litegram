@@ -39,7 +39,7 @@ DEFAULT_CFG = {
     "ghost": {"no_read": False, "no_typing": False, "offline": False},
     "antirecall": True,
     "translate_to": "zh-CN",
-    "theme": "light", "accent": "#3b82f6", "notify": True, "notify_mentions": True, "auto_update": True, "auto_install": True, "dl_boost": 8, "time_seconds": False, "hide_all_folder": False, "screen_privacy": False,
+    "theme": "light", "accent": "#3b82f6", "notify": True, "notify_mentions": True, "auto_update": True, "auto_install": True, "dl_boost": 8, "cmt_filter": {"no_media_only": True, "no_channel": False, "no_media": False, "blur": True}, "time_seconds": False, "hide_all_folder": False, "screen_privacy": False,
     "ai": {"enabled": False, "provider": "jev", "base_url": "https://api.typesafe.ai/v1/systemone", "model": "jev-latest",
            "api_key": "", "use_proxy": True, "action": "collapse", "in_feed": True, "threshold": 0.7}, "close_to_tray": True, "send_translate_to": "en", "auto_tr_chats": [],
 }

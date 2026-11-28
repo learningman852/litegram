@@ -885,10 +885,11 @@ async function openComments(postId) {
   const d = S.cur; const post = S.msgs.find(x => x.id === postId) || {};
   CM.chat = d.id; CM.post = postId; CM.list = [];
   const p = $('#info-panel'); p.classList.remove('hidden'); p.classList.add('cmt-panel'); document.body.classList.add('cmt-open');
-  p.innerHTML = `<div class="cmt-head"><button class="icon-btn" id="cmt-close" title="返回 (Esc)">${ICON.reply}</button><div class="cmt-ttl"><b>评论</b><small id="cmt-count"></small></div><span class="cmt-from">${esc(d.title)}</span></div>
+  p.innerHTML = `<div class="cmt-head"><button class="icon-btn" id="cmt-close" title="返回 (Esc)">${ICON.reply}</button><div class="cmt-ttl"><b>评论</b><small id="cmt-count"></small></div><span class="cmt-from">${esc(d.title)}</span><button class="icon-btn small" id="cmt-filter" title="评论区屏蔽设置">${ICON.filter}</button></div>
     <div class="cmt-list" id="cmt-list"><div class="skeleton" style="height:60px;border-radius:12px"></div></div>
     <div class="cmt-comp"><textarea id="cmt-input" rows="1" placeholder="写评论…  Enter 发送"></textarea><button class="send-btn" id="cmt-send">${ICON.send}</button></div>`;
   $('#cmt-close').onclick = closeComments;
+  $('#cmt-filter').onclick = cmtFilterDialog;
   $('#cmt-send').onclick = sendComment;
   $('#cmt-input').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendComment(); } };
   $('#cmt-list').oncontextmenu = e => {
@@ -904,7 +905,7 @@ async function openComments(postId) {
     if (m.text) items.push({ icon: 'globe', label: '翻译', fn: async () => { const t = await tryCall('translate', m.text); if (t) { m.translated = t; toast('译文', t.slice(0, 140)); } } });
     showCtx(e.clientX, e.clientY, items);
   };
-  $('#cmt-list').onclick = e => { const mb = e.target.closest('.media-box'), pv = e.target.closest('[data-cplay]') || (mb && mb.querySelector('[data-cplay]')); if (pv) return playCommentVideo(pv.dataset.cplay); const img = e.target.closest('.media-box[data-open="1"] img'); if (img) { $('#viewer-img').src = img.src; $('#viewer').classList.remove('hidden'); } };
+  $('#cmt-list').onclick = e => { const bl = e.target.closest('.cmt-blur'); if (bl) { bl.classList.remove('cmt-blur'); return; } const mb = e.target.closest('.media-box'), pv = e.target.closest('[data-cplay]') || (mb && mb.querySelector('[data-cplay]')); if (pv) return playCommentVideo(pv.dataset.cplay); const img = e.target.closest('.media-box[data-open="1"] img'); if (img) { $('#viewer-img').src = img.src; $('#viewer').classList.remove('hidden'); } };
   const r = await API.get_comments(d.id, postId, 0, 40);
   if (CM.post !== postId) return;
   if (!r || !r.ok) { $('#cmt-list').innerHTML = `<p class="muted small" style="padding:30px 10px;text-align:center">评论加载失败：${esc(r ? r.error.replace(/^\w+: /, '') : '无响应')}<br><a id="cmt-retry">重试</a></p>`; $('#cmt-retry').onclick = () => openComments(postId); return; }
@@ -918,6 +919,16 @@ async function openComments(postId) {
     if (more.data.length < 40) CM.noMore = true;
     const have = new Set(CM.list.map(x => x.id)); CM.list = [...more.data.filter(x => !have.has(x.id)), ...CM.list];
     renderComments(false); box.scrollTop = box.scrollHeight - h;
+  };
+}
+function cmtFilterDialog() {
+  const cf = S.cfg.cmt_filter || {};
+  modalSmall(`<h2 style="font-size:17px">评论区屏蔽</h2><p class="muted small" style="margin-top:4px">评论区里的垃圾视频多半是：只发图片视频不写字、或者用频道身份发。对所有频道的评论区生效。</p>
+    <div class="card" style="margin-top:12px">${opt('cf-mo', '隐藏只有图片/视频、没有文字的评论', '最常见的引流方式，推荐开', cf.no_media_only)}${opt('cf-ch', '隐藏以频道身份发的评论', '引流号常用频道马甲发言', cf.no_channel)}${opt('cf-all', '隐藏所有带图片/视频的评论', '只看文字评论', cf.no_media)}${opt('cf-blur', '评论里的图片视频先模糊，点一下再看', '', cf.blur)}</div>
+    <div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn ghost" onclick="closeModal()">取消</button><button class="btn primary" id="cf-ok">保存</button></div>`);
+  $('#cf-ok').onclick = async () => {
+    S.cfg.cmt_filter = { no_media_only: $('#cf-mo').checked, no_channel: $('#cf-ch').checked, no_media: $('#cf-all').checked, blur: $('#cf-blur').checked };
+    await tryCall('save_config', { cmt_filter: S.cfg.cmt_filter }); closeModal(); renderComments(false);
   };
 }
 function closeComments() {
@@ -936,14 +947,29 @@ function renderComments(toBottom) {
       vis[vis.length - 1] = { ...cap, album: parts, date: m.date };
     } else vis.push(m);
   }
+  // comment-section spam rules (spam usually = media with no text, or posted "as a channel")
+  const cf = S.cfg.cmt_filter || {};
+  let dropped = 0;
+  const kept = vis.filter(m => {
+    const hasMedia = (m.album || [m]).some(x => x.media && ['photo', 'video', 'gif', 'round'].includes(x.media.kind));
+    if (cf.no_media_only && hasMedia && !(m.text || '').trim()) { dropped++; return false; }
+    if (cf.no_channel && m.sender_id && m.sender_id < 0) { dropped++; return false; }
+    if (cf.no_media && hasMedia) { dropped++; return false; }
+    return true;
+  });
+  vis.length = 0; vis.push(...kept); CM.dropped = dropped;
   CM.vis = vis;
-  $('#cmt-count').textContent = vis.length ? `${vis.length} 条` : '';
+  $('#cmt-count').textContent = (vis.length ? `${vis.length} 条` : '') + (CM.dropped ? ` · 已屏蔽 ${CM.dropped} 条` : '');
   const one = m => { try { return cmtHTML(m); } catch (e) { console.error(e); return ''; } };
   box.innerHTML = vis.map(one).join('') || '<p class="muted small" style="padding:30px 0;text-align:center">还没有评论，来抢沙发</p>';
   observeAvatars(box); $$('[data-media]', box).forEach(b => S.media.has(b.dataset.media) ? loadMedia(b) : mObs.observe(b));
   if (toBottom) box.scrollTop = box.scrollHeight;
 }
 function cmtMediaHTML(m) {
+  const blur = (S.cfg.cmt_filter || {}).blur ? ' cmt-blur' : '';
+  return cmtMediaInner(m).replace(/^<div class="(cmt-media-wrap|album cmt-album[^"]*)"/, (x, c) => `<div class="${c}${blur}"`);
+}
+function cmtMediaInner(m) {
   const parts = (m.album || [m]).filter(x => x.media && ['photo', 'video', 'gif', 'round'].includes(x.media.kind));
   if (!parts.length) return m.media && m.media.kind === 'sticker' ? `<span style="font-size:42px">${esc(m.media.emoji || '🎭')}</span>` : '';
   const tile = x => `<div class="media-box skeleton" data-media="${x.chat}:${x.id}" data-open="${x.media.kind === 'photo' ? 1 : 0}">${x.media.kind !== 'photo' ? `<div class="play" data-cplay="${x.chat}:${x.id}">${ICON.play}</div>` : ''}</div>`;
