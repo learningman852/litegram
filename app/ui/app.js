@@ -404,7 +404,8 @@ function filterOf(m, kind) {
   const cid = m.chat || (S.cur && S.cur.id);
   for (const r of compiledRules()) { if (r.chat && r.chat !== cid) continue; if (r.re ? r.re.test(hay) : low.includes(r.p)) return { action: r.action, why: r.raw }; }
   const ai = S.cfg.ai || {};
-  if (ai.enabled && cid != null && AI.res.get(`${cid}:${m.id}`) === true) return { action: ai.action || 'collapse', why: 'AI 判定为广告', ai: true };
+  const isChan = (kind || (S.cur && S.cur.id === cid && S.cur.kind)) === 'channel' || m.post;
+  if (ai.enabled && cid != null && !isChan && AI.res.get(`${cid}:${m.id}`) === true) return { action: ai.action || 'collapse', why: 'AI 判定为广告', ai: true };
   return null;
 }
 
@@ -498,7 +499,8 @@ function renderMsgs(toBottom, keepAnchor) {
   else if (keepAnchor) box.scrollTop = box.scrollHeight - oldH + oldTop;
   else box.scrollTop = oldTop;
   if (S.cur && autoTrOn(S.cur.id)) queueAutoTr();
-  if (S.cur && S.cur.kind !== 'user' && S.cur.kind !== 'bot') aiQueue(S.cur.id, S.cur.title, S.msgs);
+  // AI only judges group chats and comment sections: a channel's own posts are what you subscribed to
+  if (S.cur && S.cur.kind === 'group') aiQueue(S.cur.id, S.cur.title, S.msgs);
 }
 
 // ---------- AI ad detection ----------
@@ -529,7 +531,7 @@ async function aiPump() {
   AI.busy = false; setTimeout(aiPump, 300);
 }
 let _aiRT;
-function aiRerender(chat) { clearTimeout(_aiRT); _aiRT = setTimeout(() => { if (S.cur && S.cur.id === chat && !$('#chat-view').classList.contains('hidden')) renderMsgs(nearBottom()); if (!$('#feed-view').classList.contains('hidden')) renderFeed(); }, 200); }
+function aiRerender(chat) { clearTimeout(_aiRT); _aiRT = setTimeout(() => { if (document.body.classList.contains('cmt-open') && CM.list.length && CM.list[0].chat === chat) renderComments(false); if (S.cur && S.cur.id === chat && !$('#chat-view').classList.contains('hidden')) renderMsgs(nearBottom()); if (!$('#feed-view').classList.contains('hidden')) renderFeed(); }, 200); }
 async function aiMark(m, isAd) {
   const chat = m.chat || S.cur.id; AI.res.set(`${chat}:${m.id}`, isAd); await tryCall('ai_mark', chat, m.id, isAd);
   toast(isAd ? '已标为广告' : '已标为不是广告', '以后这条不再判断'); renderMsgs();
@@ -588,7 +590,7 @@ async function openFeed(refresh) {
   $('#feed-sub').textContent = '正在拉取最近更新的频道…';
   const r = await tryCall('get_feed', 6, 40, !!S.cfg.feed_include_muted);
   feedItems = r || []; renderFeed();
-  if ((S.cfg.ai || {}).in_feed !== false) { const by = new Map(); feedItems.forEach(m => { if (!by.has(m.chat)) by.set(m.chat, []); by.get(m.chat).push(m); }); for (const [c, ms] of by) aiQueue(c, ms[0].chat_title, ms); }
+  if (false) { const by = new Map(); feedItems.forEach(m => { if (!by.has(m.chat)) by.set(m.chat, []); by.get(m.chat).push(m); }); for (const [c, ms] of by) aiQueue(c, ms[0].chat_title, ms); }
 }
 function renderFeed() {
   let hidden = 0;
@@ -910,6 +912,7 @@ async function openComments(postId) {
   if (CM.post !== postId) return;
   if (!r || !r.ok) { $('#cmt-list').innerHTML = `<p class="muted small" style="padding:30px 10px;text-align:center">评论加载失败：${esc(r ? r.error.replace(/^\w+: /, '') : '无响应')}<br><a id="cmt-retry">重试</a></p>`; $('#cmt-retry').onclick = () => openComments(postId); return; }
   CM.list = r.data; CM.noMore = r.data.length < 40; renderComments(true);
+  if (CM.list.length) aiQueue(CM.list[0].chat, (d.title || '') + ' 评论区', CM.list);
   // load older comments when scrolled to the top
   $('#cmt-list').onscroll = async ev => {
     const box = ev.target; if (box.scrollTop > 80 || CM.loading || CM.noMore || !CM.list.length) return;
@@ -1169,8 +1172,8 @@ function drawSet() {
     <p class="muted small">本客户端只在你点开时加载图片缩略图，文件从不自动下载，不怕木马自动下载。</p>`;
   } else if (setTab === 'ai') {
     const a = { enabled: false, provider: 'jev', base_url: 'https://api.typesafe.ai/v1/systemone', model: 'jev-latest', api_key: '', use_proxy: true, action: 'collapse', in_feed: true, threshold: 0.7, ...(draft.ai || {}) };
-    h = `<h2>AI 识别广告</h2><p class="desc">关键词抓不住的软广、引流、喊单交给 AI 判断。默认用 TypeSafe 的 Jev：专门做「是/否」判断的模型，一次请求判断几十条、约 0.1 秒，每百万字符只要几分钱；也能换成 DeepSeek 或 OpenAI。只看群和频道里的文字，私聊不发送；每条只判断一次，结果存在本机。</p>
-    <div class="card">${opt('s-ai-on', '启用 AI 识别广告', '打开聊天和频道动态时，自动判断新消息', a.enabled)}${opt('s-ai-feed', '频道动态里也识别', '', a.in_feed !== false)}</div>
+    h = `<h2>AI 识别广告</h2><p class="desc">关键词抓不住的软广、引流、喊单交给 AI 判断。默认用 TypeSafe 的 Jev：专门做「是/否」判断的模型，一次请求判断几十条、约 0.1 秒，每百万字符只要几分钱；也能换成 DeepSeek 或 OpenAI。只判断群聊和频道评论区（频道自己发的帖子不判断），私聊不发送；每条只判断一次，结果存在本机。</p>
+    <div class="card">${opt('s-ai-on', '启用 AI 识别广告', '打开聊天和频道动态时，自动判断新消息', a.enabled)}</div>
     <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:12px">
       <div class="row2" style="margin:0;grid-template-columns:1fr 1fr"><label>服务商<select id="s-ai-prov"><option value="jev" ${a.provider === 'jev' ? 'selected' : ''}>TypeSafe Jev（推荐：快、便宜，走代理）</option><option value="deepseek" ${a.provider === 'deepseek' ? 'selected' : ''}>DeepSeek（国内直连）</option><option value="openai" ${a.provider === 'openai' ? 'selected' : ''}>OpenAI（走代理）</option><option value="custom" ${a.provider === 'custom' ? 'selected' : ''}>自定义（兼容 OpenAI 接口）</option></select></label>
       <label>判定为广告后<select id="s-ai-act"><option value="collapse" ${a.action === 'collapse' ? 'selected' : ''}>折叠成一行</option><option value="hide" ${a.action === 'hide' ? 'selected' : ''}>直接隐藏</option></select></label></div>
@@ -1254,7 +1257,7 @@ function readSet() {
     $$('[data-r]').forEach(el => f.rules[el.dataset.r].pattern = el.value.trim());
     $$('[data-rx]').forEach(el => f.rules[el.dataset.rx].regex = el.checked);
     $$('[data-ra]').forEach(el => f.rules[el.dataset.ra].action = el.value);
-  } else if (setTab === 'ai') draft.ai = { enabled: v('s-ai-on').checked, in_feed: v('s-ai-feed').checked, provider: v('s-ai-prov').value, action: v('s-ai-act').value, api_key: v('s-ai-key').value.trim(), model: v('s-ai-model').value.trim(), base_url: v('s-ai-url').value.trim(), use_proxy: v('s-ai-px').checked, threshold: Number(v('s-ai-thr').value) };
+  } else if (setTab === 'ai') draft.ai = { enabled: v('s-ai-on').checked, provider: v('s-ai-prov').value, action: v('s-ai-act').value, api_key: v('s-ai-key').value.trim(), model: v('s-ai-model').value.trim(), base_url: v('s-ai-url').value.trim(), use_proxy: v('s-ai-px').checked, threshold: Number(v('s-ai-thr').value) };
   else if (setTab === 'ghost') draft.ghost = { no_read: v('s-g-read').checked, no_typing: v('s-g-type').checked, offline: v('s-g-off').checked };
   else if (setTab === 'shield') draft.antirecall = v('s-ar').checked;
   else if (setTab === 'look') { draft.theme = v('s-dark').checked ? 'dark' : 'light'; draft.notify = v('s-notify').checked; draft.notify_mentions = v('s-notify-at').checked; draft.time_seconds = v('s-secs').checked; draft.hide_all_folder = v('s-hideall').checked; draft.folder_layout = v('s-flayout').value; }
