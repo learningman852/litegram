@@ -436,3 +436,7 @@ body.cmt-open .cmt-comp textarea{background:var(--panel);box-shadow:var(--shadow
 .learn-row .lt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
 .learn-row .tag{font-size:11px;padding:1px 7px;border-radius:6px;font-weight:600;flex:none}
 .learn-row .tag.bad{background:color-mix(in srgb,var(--danger) 15%,transparent);color:var(--danger)} .learn-row .tag.good{background:color-mix(in srgb,#22c55e 15%,transparent);color:#16a34a}
+
+.rail-spacer{flex:1;min-height:8px}
+.rail-menu{position:sticky;bottom:0;background:var(--panel-2)}
+body.rail-mode #btn-menu{display:none}

@@ -286,7 +286,7 @@ function renderFolders() {
   document.body.classList.toggle('rail-mode', rail);
   if (rail) {
     $('#fold-rail').innerHTML = FOLDERS.map(([k, n, emo]) => { const c = k === 'archived' ? 0 : cnt(k);
-      return `<button class="rail-item ${S.folder === k ? 'on' : ''}" data-f="${k}" title="${esc(n)}"><span class="ri-ico">${folderIconHTML(k, emo)}${c ? `<span class="ri-cnt">${c > 99 ? '99+' : c}</span>` : ''}</span><span class="ri-name">${esc(n)}</span></button>`; }).join('');
+      return `<button class="rail-item ${S.folder === k ? 'on' : ''}" data-f="${k}" title="${esc(n)}"><span class="ri-ico">${folderIconHTML(k, emo)}${c ? `<span class="ri-cnt">${c > 99 ? '99+' : c}</span>` : ''}</span><span class="ri-name">${esc(n)}</span></button>`; }).join('') + `<div class="rail-spacer"></div><button class="rail-item rail-menu" data-railmenu="1" title="设置"><span class="ri-ico">${ICON.menu}</span><span class="ri-name">设置</span></button>`;
     $('#folders').innerHTML = '';
   } else {
     $('#fold-rail').innerHTML = '';
@@ -1492,7 +1492,7 @@ function bindStatic() {
   $('#f-pw').onkeydown = e => { if (e.key === 'Enter') $('#btn-pw').click(); };
   // sidebar
   $('#folders').oncontextmenu = e => { e.preventDefault(); showCtx(e.clientX, e.clientY, [{ icon: 'history', label: '重新同步分组', fn: async () => { await loadFolders(false); toast('分组已同步', `${Object.keys(S.tgFolders || {}).length} 个分组`); } }]); };
-  $('#fold-rail').onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; S.folder = b.dataset.f; renderFolders(); renderDialogs(); };
+  $('#fold-rail').onclick = e => { if (e.target.closest('[data-railmenu]')) return $('#btn-menu').click(); const b = e.target.closest('[data-f]'); if (!b) return; S.folder = b.dataset.f; renderFolders(); renderDialogs(); };
   $('#fold-rail').oncontextmenu = e => {
     e.preventDefault(); const b = e.target.closest('[data-f]');
     const items = [{ icon: 'history', label: '重新同步分组', fn: async () => { await loadFolders(false); toast('分组已同步', `${Object.keys(S.tgFolders || {}).length} 个分组`); } }];
