@@ -37,9 +37,9 @@ Name: "autostart"; Description: "开机自动启动（最小化到托盘）"; Gr
 Source: "..\dist\LiteGram\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\LiteGram.exe"
+Name: "{group}\{#AppName}"; Filename: "{app}\LiteGram.exe"; AppUserModelID: "LiteGram.Desktop"
 Name: "{group}\卸载 {#AppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\LiteGram.exe"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\LiteGram.exe"; AppUserModelID: "LiteGram.Desktop"; Tasks: desktopicon
 Name: "{userstartup}\{#AppName}"; Filename: "{app}\LiteGram.exe"; Parameters: "--tray"; Tasks: autostart
 
 [Run]

@@ -1397,10 +1397,57 @@ class Core:
     def _notify(self, title, body, chat_id):
         self.emit("notify", {"title": title, "body": body[:140], "chat": chat_id})
 
+    AUMID = "LiteGram.Desktop"
+
+    def _toaster(self):
+        """Register an AppUserModelID (name + icon) so Windows shows LiteGram's icon on notifications."""
+        if getattr(self, "_toaster_obj", None):
+            return self._toaster_obj
+        import winreg
+        icon_png = os.path.join(DATA, "app_icon.png")
+        try:
+            if not os.path.exists(icon_png):
+                from PIL import Image
+                base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+                Image.open(os.path.join(base, "icon.ico")).convert("RGBA").resize((256, 256)).save(icon_png)
+        except Exception as e:
+            log(f"toast icon: {e}")
+        try:
+            k = winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\AppUserModelId\{self.AUMID}")
+            winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, APP)
+            if os.path.exists(icon_png):
+                winreg.SetValueEx(k, "IconUri", 0, winreg.REG_SZ, icon_png)
+            winreg.SetValueEx(k, "IconBackgroundColor", 0, winreg.REG_SZ, "FF3B82F6")
+            winreg.CloseKey(k)
+        except Exception as e:
+            log(f"aumid register: {e}")
+        from windows_toasts import InteractableWindowsToaster
+        self._toaster_obj = InteractableWindowsToaster(APP, notifierAUMID=self.AUMID)
+        return self._toaster_obj
+
     @safe
-    def toast(self, title, body):
+    def toast(self, title, body, chat_id=None):
         if os.name != "nt": return False
-        from windows_toasts import Toast, WindowsToaster
+        from windows_toasts import Toast, ToastDisplayImage, ToastImagePosition
         t = Toast(); t.text_fields = [title, body[:140]]
-        WindowsToaster(APP).show_toast(t)
+        av = os.path.join(DATA, "cache", f"av_{chat_id}.jpg") if chat_id is not None else None
+        if av and os.path.exists(av):
+            try: t.AddImage(ToastDisplayImage.fromPath(av, position=ToastImagePosition.AppLogo, circleCrop=True))
+            except Exception as e: log(f"toast avatar: {e}")
+        if chat_id is not None:
+            def activated(*_):
+                try:
+                    tr = getattr(self, "tray", None)
+                    if tr: tr.show()
+                    self.window.evaluate_js(f"window.openChat && openChat({int(chat_id)})")
+                except Exception as e:
+                    log(f"toast click: {e}")
+            t.on_activated = activated
+        try:
+            self._toaster().show_toast(t)
+        except Exception as e:
+            log(f"toast failed, fallback: {e}")
+            from windows_toasts import WindowsToaster
+            t2 = Toast(); t2.text_fields = [title, body[:140]]
+            WindowsToaster(APP).show_toast(t2)
         return True

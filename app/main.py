@@ -24,6 +24,11 @@ def build_api(core):
 
 def main():
     log(f"start LiteGram {VERSION} exe={sys.executable} args={sys.argv[1:]}")
+    if os.name == "nt":
+        try:
+            import ctypes; ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LiteGram.Desktop")
+        except Exception:
+            pass
     core = Core()
     api = build_api(core)
     win = webview.create_window(APP, resource(os.path.join("ui", "index.html")), js_api=api,

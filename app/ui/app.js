@@ -1081,7 +1081,7 @@ window.onCore = ev => {
     case 'notify': {
       if (!S.cfg.notify) break;
       if (S.cfg.filters.enabled && compiledRules().some(r => r.re ? r.re.test(d.body) : d.body.toLowerCase().includes(r.p))) break;
-      if (!document.hasFocus()) API.toast(d.title, d.body);
+      if (!document.hasFocus()) API.toast(d.title, d.body, d.chat);
       else if (!S.cur || S.cur.id !== d.chat) toast(d.title, d.body, '', () => openChat(d.chat));
       break;
     }
