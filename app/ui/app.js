@@ -838,11 +838,15 @@ async function loadMediaKeep(box) {
 async function showContinue() {
   const w = await loadWatch();
   const items = Object.values(w).filter(x => !x.done && x.pos > 10).sort((a, b) => b.ts - a.ts).slice(0, 30);
-  modalSmall(`<h2 style="font-size:17px">继续观看</h2><p class="muted small" style="margin-top:4px">没看完的视频，点一下从上次的位置接着放</p><div class="pick-list" id="cw-list">${items.map((x, i) => `<div class="dl-item" data-cw="${i}" style="cursor:pointer"><div class="fb-ico">${ICON.play}</div><div class="t"><b>${esc(x.title)}</b><small>${esc(x.chatTitle || '')} · 看到 ${fmtDur(Math.floor(x.pos))} / ${fmtDur(Math.floor(x.dur))}</small><div style="height:3px;background:var(--line);border-radius:2px;margin-top:5px"><div style="height:3px;width:${Math.round(x.pos / x.dur * 100)}%;background:var(--danger);border-radius:2px"></div></div></div><button class="icon-btn small" data-cwx="${i}" title="移除">${ICON.x}</button></div>`).join('') || '<p class="muted small" style="padding:20px 0">还没有看了一半的视频</p>'}</div>`);
+  modalSmall(`<h2 style="font-size:17px">继续观看</h2><p class="muted small" style="margin-top:4px">没看完的视频，点一下从上次的位置接着放</p>
+    <div class="cw-grid pick-list" id="cw-list">${items.map((x, i) => { const k = `${x.chat}:${x.id}`, th = S.media.get(k); return `<div class="cw-item" data-cw="${i}" title="${esc(x.title)}"><div class="cw-thumb ${th ? '' : 'skeleton'}" data-cwth="${k}" style="${th ? `background-image:url(${th})` : ''}"><span class="cw-bar" style="width:${Math.round(x.pos / x.dur * 100)}%"></span><button class="cw-x" data-cwx="${i}" title="移除">${ICON.x}</button></div></div>`; }).join('') || '<p class="muted small" style="padding:20px 0">还没有看了一半的视频</p>'}</div>`);
+  $('#modal-card').classList.add('cw-modal');
+  $$('[data-cwth]').forEach(el => { if (!S.media.has(el.dataset.cwth)) pthObs.observe(el); });
   $('#cw-list').onclick = e => {
-    const x = e.target.closest('[data-cwx]'); if (x) { const it = items[x.dataset.cwx]; delete P.watch[`${it.chat}:${it.id}`]; API.set_watch(`${it.chat}:${it.id}`, null); return showContinue(); }
-    const r = e.target.closest('[data-cw]'); if (!r) return; const it = items[r.dataset.cw]; closeModal();
-    openPlayer([{ id: it.id, chat: it.chat, title: it.title, size: it.size, chatTitle: it.chatTitle }], 0);
+    const x = e.target.closest('[data-cwx]'); if (x) { e.stopPropagation(); const it = items[x.dataset.cwx]; delete P.watch[`${it.chat}:${it.id}`]; API.set_watch(`${it.chat}:${it.id}`, null); return showContinue(); }
+    const r = e.target.closest('[data-cw]'); if (!r) return; closeModal();
+    const list = items.map(it => ({ id: it.id, chat: it.chat, title: it.title, size: it.size, chatTitle: it.chatTitle }));
+    openPlayer(list, +r.dataset.cw);
   };
 }
 
