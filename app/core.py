@@ -374,6 +374,12 @@ class Core:
         if isinstance(m, types.MessageService) or getattr(m, "action", None):
             return {"id": m.id, "service": True, "text": self._action_text(m), "date": _dt(m.date)}
         sender = m.sender
+        if sender is not None and m.sender_id and m.sender_id not in self.entities:
+            self.entities[m.sender_id] = sender
+            self._sender_ctx = getattr(self, "_sender_ctx", {})
+        if m.sender_id:
+            self._sender_ctx = getattr(self, "_sender_ctx", {})
+            self._sender_ctx.setdefault(m.sender_id, (utils.get_peer_id(m.peer_id), m.id))
         fwd = None
         if m.forward:
             f = m.forward
@@ -510,8 +516,10 @@ class Core:
         return self.run(go(), 60)
 
     def _dialogs_safe(self, ds):
-        out = []
+        out = []; seen = set()
         for d in ds:
+            if d.id in seen: continue  # Telethon pagination can return the same dialog twice
+            seen.add(d.id)
             try: out.append(self._dialog(d))
             except Exception as e: log(f"dialog {getattr(d, 'id', '?')} skipped: {e}")
         return out
@@ -644,7 +652,7 @@ class Core:
             except FloodWaitError as e:
                 last = e; await asyncio.sleep(min(e.seconds, 30) + 1)
             except Exception as e:
-                last = e; await asyncio.sleep(1.5 * (i + 1))
+                last = e; log(f"download try {i+1} failed: {type(e).__name__}: {e}"); await asyncio.sleep(1.5 * (i + 1))
         raise last
 
     @safe
@@ -659,9 +667,27 @@ class Core:
                     except ValueError:
                         e = await self.client.get_input_entity(peer_id)
                     self.entities[peer_id] = e
-                return await self._dl_retry(lambda: self.client.download_profile_photo(e, file=path, download_big=False))
-            if not self.run(go(), 120):
+                try:
+                    return await self._dl_retry(lambda: self.client.download_profile_photo(e, file=path, download_big=False), tries=2)
+                except Exception as first:
+                    # min users/channels seen only inside groups need the "from message" peer, like official apps do
+                    ctx = getattr(self, "_sender_ctx", {}).get(peer_id)
+                    ph = getattr(e, "photo", None)
+                    if not ctx or not isinstance(ph, (types.UserProfilePhoto, types.ChatPhoto)):
+                        raise
+                    chat_in = await self.client.get_input_entity(ctx[0])
+                    if isinstance(e, types.User):
+                        peer = types.InputPeerUserFromMessage(peer=chat_in, msg_id=ctx[1], user_id=e.id)
+                    else:
+                        peer = types.InputPeerChannelFromMessage(peer=chat_in, msg_id=ctx[1], channel_id=e.id)
+                    loc = types.InputPeerPhotoFileLocation(peer=peer, photo_id=ph.photo_id, big=False)
+                    log(f"avatar {peer_id}: retry via from-message after {type(first).__name__}: {first}")
+                    return await self._dl_retry(lambda: self.client.download_file(loc, path, dc_id=ph.dc_id), tries=2)
+            t0 = time.time()
+            res = self.run(go(), 120)
+            if not res:
                 return None
+            log(f"avatar {peer_id} ok {time.time()-t0:.1f}s") if time.time() - t0 > 5 else None
         with open(path, "rb") as f:
             return "data:image/jpeg;base64," + base64.b64encode(f.read()).decode()
 
@@ -1111,6 +1137,14 @@ class Core:
         t = getattr(self, "tray", None)
         if t and t.icon: t.hide(); return True
         return False
+
+    @safe
+    def read_log(self, lines=300):
+        try:
+            with open(LOG_PATH, encoding="utf-8", errors="ignore") as f:
+                return "".join(f.readlines()[-lines:])
+        except Exception:
+            return ""
 
     @safe
     def open_data_dir(self):

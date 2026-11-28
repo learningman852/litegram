@@ -203,7 +203,7 @@ async function fillFolderChats() {
   _fillBusy = false;
 }
 function mergeDialogs(list, full) {
-  if (full) { S.dialogs = list; return; }
+  if (full) { const m = new Map(); for (const d of list) if (!m.has(d.id)) m.set(d.id, d); S.dialogs = [...m.values()]; return; }
   const byId = new Map(S.dialogs.map(d => [d.id, d]));
   for (const d of list) byId.set(d.id, { ...(byId.get(d.id) || {}), ...d });
   S.dialogs = [...byId.values()];
@@ -684,7 +684,7 @@ function drawSet() {
     <div class="card" style="padding:14px"><label>翻译成<select id="s-tl">${[['zh-CN', '简体中文'], ['zh-TW', '繁体中文'], ['en', 'English'], ['ja', '日本語'], ['ru', 'Русский']].map(([k, n]) => `<option value="${k}" ${draft.translate_to === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label><p class="muted small" style="margin-top:8px">右键消息 →「翻译」，走上面的代理。</p></div>`;
   } else if (setTab === 'data') {
     h = `<h2>存储与账号</h2><p class="desc">登录信息、配置和防撤回数据库都在本机。</p>
-    <div class="card" style="padding:14px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" id="s-open-dir">打开数据文件夹</button><button class="btn small" id="s-clear">清理图片/头像缓存</button><button class="btn small" id="s-readall">全部聊天标为已读</button></div>
+    <div class="card" style="padding:14px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" id="s-open-dir">打开数据文件夹</button><button class="btn small" id="s-clear">清理图片/头像缓存</button><button class="btn small" id="s-readall">全部聊天标为已读</button><button class="btn small" id="s-copylog">复制诊断日志</button></div>
     <div class="card" style="padding:14px"><b>${esc(S.me?.name || '')}</b><p class="muted small">${S.me?.username ? '@' + esc(S.me.username) + ' · ' : ''}ID ${S.me?.id || ''}</p><button class="btn small danger" id="s-logout" style="margin-top:10px">退出登录</button></div>
     <div class="card"><div class="opt"><div class="ot"><b>LiteGram v${esc(S.ver || '')}</b><small id="upd-status">基于 Telethon · 界面 WebView2</small></div><button class="btn small primary" id="s-check-upd">检查更新</button></div>
     <div class="opt"><div class="ot"><b>自动检查更新</b><small>启动时和每 6 小时检查一次</small></div><input type="checkbox" class="switch" id="s-auto-upd" ${S.cfg.auto_update !== false ? 'checked' : ''}></div>
@@ -738,6 +738,7 @@ function bindSet(b) {
     if (t.id === 's-open-dir') return tryCall('open_data_dir');
     if (t.id === 's-clear') { const n = await tryCall('clear_cache'); S.avatars.clear(); S.media.clear(); return toast('已清理', `${n} 个缓存文件`); }
     if (t.id === 's-readall') return readAll();
+    if (t.id === 's-copylog') { const l = await tryCall('read_log', 300); if (l !== undefined) { await navigator.clipboard.writeText(l || '(日志为空)'); toast('已复制诊断日志', '直接粘贴发给 Hark 即可'); } return; }
     if (t.id === 's-check-upd') return checkUpdate(true);
     if (t.id === 's-logout') { if (confirm('确定退出登录？')) { await tryCall('logout'); location.reload(); } return; }
     if (t.id === 'set-save') {
