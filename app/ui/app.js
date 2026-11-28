@@ -176,7 +176,7 @@ async function loadDialogs() {
 }
 async function loadFolders(silent) {
   let fs;
-  try { fs = await call('get_folders'); } catch { fs = []; }
+  try { fs = await call('get_folders'); } catch (e) { fs = []; toast('读取聊天分组失败', e.message, 'err'); }
   S.tgFolders = {};
   const custom = (fs || []).filter(f => !f.default);
   if (custom.length) {
@@ -675,6 +675,7 @@ function bindStatic() {
   $('#btn-pw').onclick = async () => { try { const r = await call('check_password', $('#f-pw').value); S.me = r.me; enterMain(); } catch (e) { authErr(e.message); } };
   $('#f-pw').onkeydown = e => { if (e.key === 'Enter') $('#btn-pw').click(); };
   // sidebar
+  $('#folders').oncontextmenu = e => { e.preventDefault(); showCtx(e.clientX, e.clientY, [{ icon: 'history', label: '重新同步分组', fn: async () => { await loadFolders(false); toast('分组已同步', `${Object.keys(S.tgFolders || {}).length} 个分组`); } }]); };
   $('#folders').onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; S.folder = b.dataset.f; renderFolders(); renderDialogs(); };
   $('#dlg-list').onclick = e => { const d = e.target.closest('.dlg'); if (!d) return; if (d.dataset.gid) { const id = Number(d.dataset.gid); const r = S.globalRes.find(x => x.id === id); if (!S.dialogs.some(x => x.id === id)) S.dialogs.push({ ...r, unread: 0, mentions: 0, last: '', date: null, has_photo: true, temp: true }); openChat(id); } else openChat(Number(d.dataset.id)); };
   $('#dlg-list').oncontextmenu = e => {

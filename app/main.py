@@ -1,6 +1,7 @@
 import os, sys, inspect
 import webview
-from core import Core, APP
+from core import Core, APP, log
+from version import VERSION
 
 def resource(p):
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -22,6 +23,7 @@ def build_api(core):
     return type("Api", (), ns)()
 
 def main():
+    log(f"start LiteGram {VERSION} exe={sys.executable} args={sys.argv[1:]}")
     core = Core()
     api = build_api(core)
     win = webview.create_window(APP, resource(os.path.join("ui", "index.html")), js_api=api,
@@ -47,7 +49,7 @@ def main():
             tray.hide()
 
     win.events.shown += on_shown
-    webview.start(debug=bool(os.environ.get("LITEGRAM_DEBUG")), private_mode=False,
+    webview.start(debug=bool(os.environ.get("LITEGRAM_DEBUG")), private_mode=True,
                   storage_path=os.path.join(os.environ.get("APPDATA", "."), APP, "webview"))
 
 if __name__ == "__main__":

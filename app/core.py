@@ -11,6 +11,17 @@ APP = "LiteGram"
 DATA = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~/.config"), APP)
 os.makedirs(os.path.join(DATA, "cache"), exist_ok=True)
 CFG_PATH = os.path.join(DATA, "config.json")
+LOG_PATH = os.path.join(DATA, "litegram.log")
+
+
+def log(msg):
+    try:
+        if os.path.exists(LOG_PATH) and os.path.getsize(LOG_PATH) > 2_000_000:
+            os.replace(LOG_PATH, LOG_PATH + ".1")
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    except Exception:
+        pass
 
 DEFAULT_CFG = {
     "api_id": "", "api_hash": "",
@@ -154,7 +165,7 @@ class Core:
             try:
                 return {"ok": True, "data": fn(self, *a, **k)}
             except Exception as e:
-                traceback.print_exc()
+                log(f"{fn.__name__} failed: {traceback.format_exc()}")
                 return {"ok": False, "error": f"{type(e).__name__}: {e}"}
         wrap.__name__ = fn.__name__
         return wrap
@@ -435,7 +446,7 @@ class Core:
     @safe
     def get_dialogs(self, archived=False):
         async def go():
-            ds = await self.client.get_dialogs(limit=300, archived=archived)
+            ds = await self.client.get_dialogs(limit=None, archived=archived)
             return [self._dialog(d) for d in ds]
         return self.run(go(), 120)
 
@@ -466,6 +477,7 @@ class Core:
                     "bots": bool(getattr(f, "bots", False)), "exclude_muted": bool(getattr(f, "exclude_muted", False)),
                     "exclude_read": bool(getattr(f, "exclude_read", False)), "exclude_archived": bool(getattr(f, "exclude_archived", False)),
                 })
+            log(f"folders: {[(x.get('id'), x.get('title')) for x in out]}")
             return out
         return self.run(go())
 
