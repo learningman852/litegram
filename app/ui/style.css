@@ -401,3 +401,7 @@ body.rail-mode .fold-rail{display:flex} body.rail-mode .folders{display:none}
 
 .bubble:has(.album){width:min(420px,78%)} .album{width:auto}
 .bubble:has(.album):not(.media-only) .album{margin:-1px -5px 4px}
+
+.cmt-album{width:100%;max-width:300px;margin:6px 0 2px}
+.cmt-album .media-box,.cmt-media{cursor:pointer}
+.cmt-media .play,.cmt-album .play{width:38px;height:38px}

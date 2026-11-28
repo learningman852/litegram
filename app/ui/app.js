@@ -882,13 +882,12 @@ async function openComments(postId) {
   CM.chat = d.id; CM.post = postId; CM.list = [];
   const p = $('#info-panel'); p.classList.remove('hidden'); p.classList.add('cmt-panel');
   p.innerHTML = `<div class="cmt-head"><b>评论</b><small id="cmt-count"></small><button class="icon-btn small" id="cmt-close">${ICON.x}</button></div>
-    <div class="cmt-post">${esc((post.text || '').slice(0, 120)) || '<span class="muted">（图片/视频）</span>'}</div>
     <div class="cmt-list" id="cmt-list"><div class="skeleton" style="height:60px;border-radius:12px"></div></div>
     <div class="cmt-comp"><textarea id="cmt-input" rows="1" placeholder="写评论…  Enter 发送"></textarea><button class="send-btn" id="cmt-send">${ICON.send}</button></div>`;
   $('#cmt-close').onclick = () => { p.classList.add('hidden'); p.classList.remove('cmt-panel'); };
   $('#cmt-send').onclick = sendComment;
   $('#cmt-input').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendComment(); } };
-  $('#cmt-list').onclick = e => { const img = e.target.closest('.media-box[data-open="1"] img'); if (img) { $('#viewer-img').src = img.src; $('#viewer').classList.remove('hidden'); } };
+  $('#cmt-list').onclick = e => { const mb = e.target.closest('.media-box'), pv = e.target.closest('[data-cplay]') || (mb && mb.querySelector('[data-cplay]')); if (pv) return playCommentVideo(pv.dataset.cplay); const img = e.target.closest('.media-box[data-open="1"] img'); if (img) { $('#viewer-img').src = img.src; $('#viewer').classList.remove('hidden'); } };
   const r = await API.get_comments(d.id, postId, 0, 40);
   if (CM.post !== postId) return;
   if (!r || !r.ok) { $('#cmt-list').innerHTML = `<p class="muted small" style="padding:30px 10px;text-align:center">评论加载失败：${esc(r ? r.error.replace(/^\w+: /, '') : '无响应')}<br><a id="cmt-retry">重试</a></p>`; $('#cmt-retry').onclick = () => openComments(postId); return; }
@@ -906,17 +905,39 @@ async function openComments(postId) {
 }
 function renderComments(toBottom) {
   const box = $('#cmt-list'); if (!box) return;
-  const vis = CM.list.filter(m => !m.service && !(filterOf({ ...m }, 'group') || {}).action);
+  const raw = CM.list.filter(m => !m.service && !(filterOf({ ...m }, 'group') || {}).action);
+  // merge album parts (same grouped id) into one comment, like the phone app
+  const vis = [];
+  for (const m of raw) {
+    const last = vis[vis.length - 1];
+    if (last && m.grouped && last.grouped === m.grouped) {
+      const parts = [...(last.album || [last]), m], cap = parts.find(x => x.text) || parts[0];
+      vis[vis.length - 1] = { ...cap, album: parts, date: m.date };
+    } else vis.push(m);
+  }
+  CM.vis = vis;
   $('#cmt-count').textContent = vis.length ? `${vis.length} 条` : '';
   const one = m => { try { return cmtHTML(m); } catch (e) { console.error(e); return ''; } };
   box.innerHTML = vis.map(one).join('') || '<p class="muted small" style="padding:30px 0;text-align:center">还没有评论，来抢沙发</p>';
   observeAvatars(box); $$('[data-media]', box).forEach(b => S.media.has(b.dataset.media) ? loadMedia(b) : mObs.observe(b));
   if (toBottom) box.scrollTop = box.scrollHeight;
 }
+function cmtMediaHTML(m) {
+  const parts = (m.album || [m]).filter(x => x.media && ['photo', 'video', 'gif', 'round'].includes(x.media.kind));
+  if (!parts.length) return m.media && m.media.kind === 'sticker' ? `<span style="font-size:42px">${esc(m.media.emoji || '🎭')}</span>` : '';
+  const tile = x => `<div class="media-box skeleton" data-media="${x.chat}:${x.id}" data-open="${x.media.kind === 'photo' ? 1 : 0}">${x.media.kind !== 'photo' ? `<div class="play" data-cplay="${x.chat}:${x.id}">${ICON.play}</div>` : ''}</div>`;
+  if (parts.length === 1) return `<div class="cmt-media-wrap">${tile(parts[0]).replace('class="media-box skeleton"', 'class="media-box skeleton cmt-media"')}</div>`;
+  return `<div class="album cmt-album a${Math.min(parts.length, 7)}">${parts.map(tile).join('')}</div>`;
+}
+function playCommentVideo(key) {
+  const vids = []; (CM.vis || []).forEach(m => (m.album || [m]).forEach(x => { if (x.media && ['video', 'gif', 'round'].includes(x.media.kind)) vids.push({ id: x.id, chat: x.chat, title: x.media.name || (x.text || '').slice(0, 60) || '评论视频', duration: x.media.duration, size: x.media.size, w: x.media.w, h: x.media.h, chatTitle: '评论区' }); }));
+  const i = vids.findIndex(v => `${v.chat}:${v.id}` === key);
+  if (i >= 0) openPlayer(vids, i);
+}
 function cmtHTML(m) {
   return `<div class="cmt"><div>${avatarHTML(m.sender_id, m.sender, 'sm')}</div><div class="cmt-b"><div class="cmt-n"><b style="color:${nameColor(m.sender_id)}">${esc(m.sender || '匿名')}</b><small>${new Date(m.date).toDateString() === new Date().toDateString() ? hm(new Date(m.date)) : dlgTime(m.date) + ' ' + hm(new Date(m.date))}</small></div>
     ${m.reply_to && m.reply_to !== CM.post ? (() => { const r = CM.list.find(x => x.id === m.reply_to); return r ? `<div class="rq"><div><b>${esc(r.sender || '')}</b><span>${esc((r.text || '').slice(0, 60))}</span></div></div>` : ''; })() : ''}
-    ${m.media && ['photo', 'video', 'gif'].includes(m.media.kind) ? `<div class="media-box skeleton cmt-media" data-media="${m.chat}:${m.id}" data-open="${m.media.kind === 'photo' ? 1 : 0}"></div>` : m.media && m.media.kind === 'sticker' ? `<span style="font-size:42px">${esc(m.media.emoji || '🎭')}</span>` : ''}
+    ${cmtMediaHTML(m)}
     ${m.text ? `<div class="text">${linkify(m.text, m.entities)}</div>` : ''}</div></div>`;
 }
 async function sendComment() {
