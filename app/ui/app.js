@@ -173,11 +173,23 @@ function renderMe() {
   observeAvatars($('#me-box'));
 }
 async function loadDialogs() {
-  const [a, b] = await Promise.all([call('get_dialogs', false).catch(e => (toast('加载聊天失败', e.message, 'err'), [])), call('get_dialogs', true).catch(() => [])]);
-  b.forEach(d => d.archived = true);
-  S.dialogs = [...a, ...b];
-  await loadFolders(true);
+  // 1) instant: last session's list from disk
+  if (!S.dialogs.length) { try { const c = await call('cached_dialogs'); if (c && c.length) { S.dialogs = c; renderFolders(); renderDialogs(); } } catch {} }
+  // 2) fast: newest 120 chats + folders in parallel
+  const [a, fs] = await Promise.all([
+    call('get_dialogs', false, 120).catch(e => (toast('加载聊天失败', e.message, 'err'), null)),
+    loadFolders(true),
+  ]);
+  if (a) mergeDialogs(a, false);
   renderFolders(); renderDialogs();
+  // 3) background: everything incl. archive (folders often reference older chats)
+  API.load_all_dialogs();
+}
+function mergeDialogs(list, full) {
+  if (full) { S.dialogs = list; return; }
+  const byId = new Map(S.dialogs.map(d => [d.id, d]));
+  for (const d of list) byId.set(d.id, { ...(byId.get(d.id) || {}), ...d });
+  S.dialogs = [...byId.values()];
 }
 async function loadFolders(silent) {
   let fs;
@@ -779,6 +791,8 @@ window.onCore = ev => {
     case 'mute': { const dl = S.dialogs.find(x => x.id === d.chat); if (dl) { dl.muted = d.muted; renderDialogs(); renderFolders(); if (S.cur === dl) renderHead(); } break; }
     case 'mute_defaults': loadDialogs(); break;
     case 'folders': loadFolders(false); break;
+    case 'dialogs_all': mergeDialogs(d, true); renderFolders(); renderDialogs(); if (S.cur) { const c = S.dialogs.find(x => x.id === S.cur.id); if (c) S.cur = c; } break;
+    case 'dialogs_all_failed': toast('完整聊天列表加载失败', d.error, 'err'); break;
     case 'update_ready': showUpdBanner(d.version); toast('新版本已下载', `v${d.version}，下次退出自动安装，也可以点左上角立即重启`); break;
     case 'update_progress': { const b = $('#upd-bar'); if (b) b.style.width = (d.p * 100) + '%'; const m = $('#upd-msg'); if (m && d.total) m.textContent = `正在下载… ${fmtSize(d.got)} / ${fmtSize(d.total)}`; break; }
     case 'upload': { let u = $('#upbar'); if (!u) { u = document.createElement('div'); u.id = 'upbar'; u.className = 'upload'; $('.composer').prepend(u); } u.style.width = (d.p * 100) + '%'; if (d.p >= 1) setTimeout(() => u.remove(), 600); break; }

@@ -444,11 +444,57 @@ class Core:
 
     # ---------- data ----------
     @safe
-    def get_dialogs(self, archived=False):
+    def get_dialogs(self, archived=False, limit=120):
         async def go():
-            ds = await self.client.get_dialogs(limit=None, archived=archived)
-            return [self._dialog(d) for d in ds]
-        return self.run(go(), 120)
+            t = time.time()
+            ds = await self.client.get_dialogs(limit=limit, archived=archived)
+            out = self._dialogs_safe(ds)
+            log(f"get_dialogs archived={archived} limit={limit}: {len(out)} in {time.time()-t:.1f}s")
+            if not archived:
+                self._save_dialog_cache(out)
+            return out
+        return self.run(go(), 90)
+
+    def _dialogs_safe(self, ds):
+        out = []
+        for d in ds:
+            try: out.append(self._dialog(d))
+            except Exception as e: log(f"dialog {getattr(d, 'id', '?')} skipped: {e}")
+        return out
+
+    def _cache_path(self):
+        uid = self.me.id if self.me else "x"
+        return os.path.join(DATA, f"dialogs_{uid}.json")
+
+    def _save_dialog_cache(self, lst):
+        try:
+            with open(self._cache_path(), "w", encoding="utf-8") as f: json.dump(lst, f, ensure_ascii=False)
+        except Exception: pass
+
+    @safe
+    def cached_dialogs(self):
+        try:
+            with open(self._cache_path(), encoding="utf-8") as f: return json.load(f)
+        except Exception:
+            return []
+
+    @safe
+    def load_all_dialogs(self):
+        """Full dialog list (incl. archive) streamed in the background; emits dialogs_all when done."""
+        async def go():
+            t = time.time()
+            try:
+                main = self._dialogs_safe(await self.client.get_dialogs(limit=None, archived=False))
+                arch = self._dialogs_safe(await self.client.get_dialogs(limit=None, archived=True))
+                for d in arch: d["archived"] = True
+                self._save_dialog_cache(main + arch)
+                log(f"load_all_dialogs: {len(main)}+{len(arch)} in {time.time()-t:.1f}s")
+                self.emit("dialogs_all", main + arch)
+            except Exception as e:
+                log(f"load_all_dialogs failed: {traceback.format_exc()}")
+                self.emit("dialogs_all_failed", {"error": str(e)})
+        asyncio.run_coroutine_threadsafe(go(), self.loop)
+        return True
 
     @safe
     def get_folders(self):
@@ -828,7 +874,7 @@ class Core:
     def get_feed(self, per=6, max_channels=40, include_muted=True):
         async def go():
             chans = []
-            async for d in self.client.iter_dialogs(limit=None):
+            async for d in self.client.iter_dialogs(limit=400):
                 e = d.entity
                 if isinstance(e, types.Channel) and e.broadcast and not d.archived:
                     self.entities[d.id] = e
