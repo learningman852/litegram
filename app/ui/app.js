@@ -1000,6 +1000,29 @@ async function playAudio(el) {
   el.outerHTML = `<audio class="inline" src="${base}/v/${S.cur.id}/${id}" controls autoplay style="width:280px;margin:4px 0"></audio>`;
 }
 
+// ---------- image viewer with left / right browsing ----------
+const VW = { keys: [], i: 0, wheelT: 0 };
+function openViewer(img) {
+  const box = img.closest('.media-box'), root = img.closest('#cmt-list, #feed-inner, #msgs-inner') || document;
+  VW.keys = $$('.media-box[data-open="1"]', root).map(b => b.dataset.media).filter(Boolean);
+  VW.keys = VW.keys.filter((k, i) => VW.keys.indexOf(k) === i);
+  VW.i = Math.max(0, VW.keys.indexOf(box && box.dataset.media));
+  $('#viewer-img').src = img.src; $('#viewer').classList.remove('hidden'); viewerUI();
+}
+async function viewerStep(d) {
+  const j = VW.i + d; if (j < 0 || j >= VW.keys.length) return;
+  VW.i = j; const key = VW.keys[j]; viewerUI();
+  let url = S.media.get(key);
+  if (!url) { const [c, id] = key.split(':').map(Number); const r = await API.media(c, id); url = r && r.ok ? r.data : null; if (url) S.media.set(key, url); }
+  if (VW.keys[VW.i] === key && url) $('#viewer-img').src = url;
+  const nk = VW.keys[j + d]; if (nk && !S.media.has(nk)) { const [c, id] = nk.split(':').map(Number); API.media(c, id).then(r => { if (r && r.ok) S.media.set(nk, r.data); }); }
+}
+function viewerUI() {
+  const n = VW.keys.length;
+  $('#vw-prev').classList.toggle('off', VW.i <= 0); $('#vw-next').classList.toggle('off', VW.i >= n - 1);
+  $('#vw-count').textContent = n > 1 ? `${VW.i + 1} / ${n}` : '';
+}
+
 // ---------- channel comments ----------
 const CM = { chat: null, post: null, list: [] };
 async function openComments(postId) {
@@ -1027,7 +1050,7 @@ async function openComments(postId) {
     if (m.text) items.push({ icon: 'globe', label: '翻译', fn: async () => { const t = await tryCall('translate', m.text); if (t) { m.translated = t; toast('译文', t.slice(0, 140)); } } });
     showCtx(e.clientX, e.clientY, items);
   };
-  $('#cmt-list').onclick = e => { const bl = e.target.closest('.cmt-blur'); if (bl) { bl.classList.remove('cmt-blur'); return; } const mb = e.target.closest('.media-box'), pv = e.target.closest('[data-cplay]') || (mb && mb.querySelector('[data-cplay]')); if (pv) return playCommentVideo(pv.dataset.cplay); const img = e.target.closest('.media-box[data-open="1"] img'); if (img) { $('#viewer-img').src = img.src; $('#viewer').classList.remove('hidden'); } };
+  $('#cmt-list').onclick = e => { const bl = e.target.closest('.cmt-blur'); if (bl) { bl.classList.remove('cmt-blur'); return; } const mb = e.target.closest('.media-box'), pv = e.target.closest('[data-cplay]') || (mb && mb.querySelector('[data-cplay]')); if (pv) return playCommentVideo(pv.dataset.cplay); const img = e.target.closest('.media-box[data-open="1"] img'); if (img) openViewer(img); };
   const r = await API.get_comments(d.id, postId, 0, 40);
   if (CM.post !== postId) return;
   if (!r || !r.ok) { $('#cmt-list').innerHTML = `<p class="muted small" style="padding:30px 10px;text-align:center">评论加载失败：${esc(r ? r.error.replace(/^\w+: /, '') : '无响应')}<br><a id="cmt-retry">重试</a></p>`; $('#cmt-retry').onclick = () => openComments(postId); return; }
@@ -1618,13 +1641,16 @@ function bindStatic() {
     if (pl) return playVideo(pl);
     const ap = e.target.closest('[data-aplay]'); if (ap) return playAudio(ap);
     const dl = e.target.closest('[data-dl]'); if (dl) return download(Number(dl.dataset.dl));
-    const img = e.target.closest('.media-box[data-open="1"] img'); if (img) { $('#viewer-img').src = img.src; $('#viewer').classList.remove('hidden'); }
+    const img = e.target.closest('.media-box[data-open="1"] img'); if (img) openViewer(img);
     const sn = e.target.closest('[data-sender]'); if (sn) { const n = sn.textContent; $('#input').value += '@' + n + ' '; $('#input').focus(); }
   };
   $('#filter-bar').onclick = e => { if (e.target.id === 'toggle-filtered') { S.showFiltered = !S.showFiltered; renderMsgs(); } };
   $('#msgs-inner').oncontextmenu = e => { const r = e.target.closest('.mrow'); if (!r) return; const m = S.msgs.find(x => x.id === Number(r.dataset.mid)); if (m) msgCtx(e, m); };
   $('#msgs-inner').ondblclick = e => { if (e.target.closest('.text, .sname, .fwd, .webp, .fb-name')) return; const r = e.target.closest('.mrow'); if (!r || S.cur.kind === 'channel') return; const m = S.msgs.find(x => x.id === Number(r.dataset.mid)); if (m) { getSelection().removeAllRanges(); setReply(m); } };
-  $('#viewer').onclick = () => $('#viewer').classList.add('hidden');
+  $('#viewer').onclick = e => { if (e.target.closest('.vw-nav')) return; $('#viewer').classList.add('hidden'); };
+  $('#vw-prev').onclick = () => viewerStep(-1); $('#vw-next').onclick = () => viewerStep(1);
+  document.addEventListener('keydown', e => { if ($('#viewer').classList.contains('hidden')) return; if (e.key === 'ArrowLeft') { e.preventDefault(); viewerStep(-1); } if (e.key === 'ArrowRight') { e.preventDefault(); viewerStep(1); } });
+  $('#viewer').addEventListener('wheel', e => { e.preventDefault(); if (Math.abs(e.deltaY) + Math.abs(e.deltaX) < 20 || VW.wheelT > Date.now()) return; VW.wheelT = Date.now() + 250; viewerStep((e.deltaY || e.deltaX) > 0 ? 1 : -1); }, { passive: false });
   const ta = $('#input');
   ta.addEventListener('input', () => { autoGrow(); if (S.cur && Date.now() - lastTyping > 5000) { lastTyping = Date.now(); API.typing(S.cur.id); } });
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(); } if (e.key === 'ArrowUp' && !ta.value) { const m = [...S.msgs].reverse().find(x => x.out && !x.media && !x.deleted); if (m) { e.preventDefault(); setReply(m, true); } } });
@@ -1659,7 +1685,7 @@ function bindStatic() {
   $('#feed-close').onclick = () => { $('#feed-view').classList.add('hidden'); $('#empty').classList.remove('hidden'); };
   $('#feed-inner').onclick = e => {
     if (e.target.closest('[data-url]')) return;
-    const img = e.target.closest('.media-box[data-open="1"] img'); if (img) { $('#viewer-img').src = img.src; $('#viewer').classList.remove('hidden'); return; }
+    const img = e.target.closest('.media-box[data-open="1"] img'); if (img) { openViewer(img); return; }
     const t = e.target.closest('.fc-text'); if (t && !t.classList.contains('open') && t.scrollHeight > t.clientHeight + 4) { t.classList.add('open'); return; }
     const c = e.target.closest('[data-fopen]'); if (c) openFromFeed(c.dataset.fopen);
   };

@@ -469,3 +469,8 @@ body.cmt-open .cmt-head{backdrop-filter:none!important;background:var(--panel)!i
 .media-box img{content-visibility:auto}
 .vgrid .vcard,.cw-item,.pll-item{content-visibility:auto;contain-intrinsic-size:auto 180px}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+.vw-nav{position:absolute;top:50%;transform:translateY(-50%);width:54px;height:54px;border-radius:50%;border:0;background:rgba(255,255,255,.12);color:#fff;font-size:34px;line-height:1;cursor:pointer;display:grid;place-items:center;transition:background .15s,opacity .15s;z-index:2}
+.vw-nav:hover{background:rgba(255,255,255,.24)} .vw-nav.prev{left:22px} .vw-nav.next{right:22px} .vw-nav.off{opacity:0;pointer-events:none}
+.vw-count{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);color:rgba(255,255,255,.75);font-size:13px;letter-spacing:.5px}
+.viewer img{transition:opacity .12s}
