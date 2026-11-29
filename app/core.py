@@ -462,7 +462,7 @@ class Core:
             elif last.out and kind != "channel":
                 lt = "你: " + lt
         return {"id": d.id, "title": d.name or _name(e), "kind": kind, "unread": d.unread_count,
-                "mentions": d.unread_mentions_count, "pinned": d.pinned, "archived": d.archived,
+                "mentions": d.unread_mentions_count, "read_max": getattr(d.dialog, "read_inbox_max_id", 0) or 0, "pinned": d.pinned, "archived": d.archived,
                 "muted": self._dialog_muted(d),
                 "last": lt[:120], "date": _dt(d.date), "has_photo": bool(getattr(e, "photo", None)) and not isinstance(getattr(e, "photo", None), (types.UserProfilePhotoEmpty, types.ChatPhotoEmpty)),
                 "username": getattr(e, "username", None), "verified": bool(getattr(e, "verified", False)),
@@ -648,6 +648,33 @@ class Core:
                 out += [x for x in self.store.deleted_between(chat_id, lo, hi) if x["id"] not in have]
             out.sort(key=lambda x: x["id"])
             return out
+        return self.run(go(), 60)
+
+    def _pack(self, chat_id, ms):
+        out = [self._msg(m) for m in ms]
+        if self.cfg.get("antirecall"):
+            keep = [d for d in out if not d.get("service")]
+            ed = self.store.put_many(chat_id, keep)
+            for d in keep: d["edited_count"] = len(ed.get(d["id"]) or [])
+        out.sort(key=lambda x: x["id"])
+        return out
+
+    @safe
+    def get_unread_page(self, chat_id, read_max, before=15, after=50):
+        """Open a chat at the first unread message: a little context above it, the unread ones below."""
+        async def go():
+            e = await self._entity(chat_id)
+            old = await self.client.get_messages(e, limit=before, offset_id=int(read_max) + 1)
+            new = await self.client.get_messages(e, limit=after, min_id=int(read_max), reverse=True)
+            return {"msgs": self._pack(chat_id, list(old) + list(new)), "has_newer": len(new) >= after}
+        return self.run(go(), 60)
+
+    @safe
+    def get_newer(self, chat_id, after_id, limit=50):
+        async def go():
+            e = await self._entity(chat_id)
+            ms = await self.client.get_messages(e, limit=limit, min_id=int(after_id), reverse=True)
+            return {"msgs": self._pack(chat_id, ms), "has_newer": len(ms) >= limit}
         return self.run(go(), 60)
 
     @safe
@@ -1132,12 +1159,13 @@ class Core:
         return self.run(go())
 
     @safe
-    def mark_read(self, chat_id):
+    def mark_read(self, chat_id, max_id=None):
         if self.cfg.get("ghost", {}).get("no_read"):
             return "ghost"
         async def go():
             e = await self._entity(chat_id)
-            await self.client.send_read_acknowledge(e)
+            # max_id: only what you actually scrolled past counts as read
+            await self.client.send_read_acknowledge(e, max_id=int(max_id) if max_id else None)
         self.run(go())
         return True
 

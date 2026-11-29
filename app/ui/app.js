@@ -391,7 +391,7 @@ async function openChat(id) {
   if (!d) return;
   if (document.body.classList.contains('cmt-open')) closeComments();
   if (S.cur && S.msgs.length && !S.findQ && !S.fromMode) cacheMsgs(S.cur.id, S.msgs);
-  S.fromMode = false;
+  S.fromMode = false; S.hasNewer = false; S.unreadFrom = 0; S.readSent = 0;
   S.cur = d; S.msgs = []; S.noMore = false; S.reply = null; S.editing = null; S.showFiltered = false; S.unseen = 0; S.findQ = '';
   $('#empty').classList.add('hidden'); $('#feed-view').classList.add('hidden'); $('#video-view').classList.add('hidden'); $('#chat-view').classList.remove('hidden'); $('#find-bar').classList.add('hidden');
   $('#reply-bar').classList.add('hidden'); $('#info-panel').classList.add('hidden');
@@ -399,10 +399,19 @@ async function openChat(id) {
   const ro = d.kind === 'channel';
   $('.comp-row').classList.toggle('hidden', ro); $('#readonly').classList.toggle('hidden', !ro);
   if (!ro) $('#input').focus();
+  // unread chat: open at the first unread message, read marks follow your scrolling
+  if (d.unread > 0 && d.read_max && d.kind !== 'bot') {
+    $('#msgs-inner').innerHTML = '<div class="msg-skel">' + [62, 40, 75].map((w, i) => `<div class="mrow ${i % 2 ? 'out' : ''}"><div class="bubble skeleton" style="width:${w}%;height:38px"></div></div>`).join('') + '</div>';
+    const r = await API.get_unread_page(id, d.read_max, 15, 50);
+    if (!S.cur || S.cur.id !== id) return;
+    if (r && r.ok) {
+      S.msgs = r.data.msgs; S.hasNewer = r.data.has_newer; S.unreadFrom = d.read_max; S.readSent = d.read_max;
+      renderMsgs(false); scrollToUnread(); setTimeout(checkRead, 400); return;
+    }
+  }
   const cached = MC.get(id);
   if (cached) { S.msgs = cached.msgs.slice(); renderMsgs(true); }
   else $('#msgs-inner').innerHTML = '<div class="msg-skel">' + [62, 40, 75, 52, 30].map((w, i) => `<div class="mrow ${i % 2 ? 'out' : ''}"><div class="bubble skeleton" style="width:${w}%;height:${i === 2 ? 64 : 38}px"></div></div>`).join('') + '</div>';
-  if (d.unread || d.mentions) API.mark_read(id).then(r => { if (r && r.ok && r.data !== 'ghost') { d.unread = 0; d.mentions = 0; markActiveDialog(id); renderFolders(); } });
   const ms = await tryCall('get_messages', id, 0, 50);
   if (!S.cur || S.cur.id !== id || !ms) return;
   // keep anything that arrived live while we were loading
@@ -411,6 +420,38 @@ async function openChat(id) {
   const same = cached && fresh.length === S.msgs.length && fresh.every((m, i) => m.id === S.msgs[i].id && m.text === S.msgs[i].text && m.edit_date === S.msgs[i].edit_date);
   S.msgs = fresh; cacheMsgs(id, fresh);
   if (!same) renderMsgs(!cached || nearBottom());
+  if (d.unread || d.mentions) setTimeout(checkRead, 300);
+}
+function scrollToUnread() {
+  const el = $('#msgs-inner .unread-div'); const box = $('#msgs');
+  if (el) box.scrollTop = Math.max(0, el.offsetTop - 60); else box.scrollTop = box.scrollHeight;
+}
+// mark as read only what has actually been on screen
+let _crT = 0, _mrT;
+function checkRead() {
+  const d = S.cur; if (!d || !S.msgs.length) return;
+  const now = Date.now(); if (now - _crT < 250) { clearTimeout(checkRead._t); checkRead._t = setTimeout(checkRead, 260); return; } _crT = now;
+  const box = $('#msgs'), bottom = box.getBoundingClientRect().bottom;
+  const rows = $$('#msgs-inner .mrow[data-mid]'); let maxVis = 0;
+  for (let i = rows.length - 1; i >= 0; i--) { const r = rows[i].getBoundingClientRect(); if (r.top < bottom - 20) { maxVis = Number(rows[i].dataset.mid); break; } }
+  if (!S.hasNewer && nearBottom()) maxVis = Math.max(maxVis, S.msgs[S.msgs.length - 1].id);
+  if (!maxVis || maxVis <= (S.readSent || 0)) return;
+  const before = S.readSent || 0; S.readSent = maxVis;
+  const newlyRead = S.msgs.filter(m => !m.out && m.id > before && m.id <= maxVis).length;
+  const left = S.hasNewer ? Math.max(0, (d.unread || 0) - newlyRead) : S.msgs.filter(m => !m.out && m.id > maxVis).length;
+  d.unread = Math.min(d.unread || 0, left); if (!d.unread) d.mentions = 0; d.read_max = maxVis;
+  markActiveDialog(d.id); const el = $(`#dlg-list .dlg[data-id="${d.id}"]`); if (el) { const tmp = document.createElement('template'); tmp.innerHTML = dialogHTML(d); el.replaceWith(tmp.content.firstElementChild); }
+  renderFolders();
+  clearTimeout(_mrT); const cid = d.id; _mrT = setTimeout(() => API.mark_read(cid, maxVis), 400);
+}
+async function loadNewer() {
+  if (S.loadingNew || !S.hasNewer || !S.cur || !S.msgs.length) return;
+  S.loadingNew = true; const id = S.cur.id, last = S.msgs[S.msgs.length - 1].id;
+  const r = await API.get_newer(id, last, 50); S.loadingNew = false;
+  if (!S.cur || S.cur.id !== id || !r || !r.ok) return;
+  const have = new Set(S.msgs.map(m => m.id));
+  S.msgs = S.msgs.concat(r.data.msgs.filter(m => !have.has(m.id))); S.hasNewer = r.data.has_newer;
+  renderMsgs(false);
 }
 function renderHead() {
   const d = S.cur; if (!d) return;
@@ -562,11 +603,12 @@ function renderMsgs(toBottom, keepAnchor) {
       vis.splice(i, 1);
     }
   }
-  let html = '', lastDay = '';
+  let html = '', lastDay = ''; S._divDone = false;
   vis.forEach((v, i) => {
     const d = new Date(v.m.date).toDateString();
     if (d !== lastDay) { html += `<div class="day">${dayLabel(new Date(v.m.date))}</div>`; lastDay = d; }
     if (v.col) { html += `<div class="collapsed" data-uncol="${v.m.id}">${ICON.eyeOff}已折叠${v.m.sender ? ' ' + esc(v.m.sender) + ' 的' : ''}一条消息 · ${['AI 判定为广告', '你标记的广告'].includes(v.why) ? v.why : `命中「${esc(v.why)}」`}</div>`; return; }
+    if (S.unreadFrom && !S._divDone && v.m.id > S.unreadFrom && !v.m.out) { html += '<div class="unread-div"><span>以下为未读消息</span></div>'; S._divDone = true; }
     const p = vis[i - 1], n = vis[i + 1];
     html += msgHTML(v.m, p && !p.col ? p.m : null, n && !n.col ? n.m : null);
   });
@@ -1529,11 +1571,12 @@ window.onCore = ev => {
     case 'new': {
       upsertDialog(d.chat, d.msg);
       S.typing.delete(d.chat);
-      if (S.cur && S.cur.id === d.chat && !S.msgs.some(x => x.id === d.msg.id)) {
+      if (S.cur && S.cur.id === d.chat && S.hasNewer) { const dl = S.dialogs.find(x => x.id === d.chat); if (dl && !d.msg.out) { dl.unread = (dl.unread || 0) + 1; renderDialogs(); } }
+      else if (S.cur && S.cur.id === d.chat && !S.msgs.some(x => x.id === d.msg.id)) {
         const nb = nearBottom(); const prev = S.msgs[S.msgs.length - 1]; S.msgs.push(d.msg);
         if (!appendMsgFast(d.msg, prev, nb)) renderMsgs(nb);
         if (!nb && !d.msg.out) { S.unseen++; $('#tb-count').textContent = S.unseen; }
-        if (document.hasFocus() && !d.msg.out) API.mark_read(d.chat).then(r => { if (r && r.ok && r.data !== 'ghost') { const dl = S.dialogs.find(x => x.id === d.chat); if (dl) { dl.unread = 0; renderDialogs(); } } });
+        if (document.hasFocus() && !d.msg.out && nb) API.mark_read(d.chat).then(r => { if (r && r.ok && r.data !== 'ghost') { const dl = S.dialogs.find(x => x.id === d.chat); if (dl) { dl.unread = 0; renderDialogs(); } } });
         renderHead();
       }
       break;
@@ -1628,7 +1671,7 @@ function bindStatic() {
   $('#btn-readall').onclick = () => { if (confirm('把所有聊天标为已读？')) readAll(); };
   // chat
   const box = $('#msgs');
-  box.addEventListener('scroll', () => { if (box.scrollTop < 300) loadOlder(); const nb = nearBottom(); $('#to-bottom').classList.toggle('hidden', nb); if (nb) { S.unseen = 0; $('#tb-count').textContent = ''; } });
+  box.addEventListener('scroll', () => { if (box.scrollTop < 300) loadOlder(); if (S.hasNewer && box.scrollHeight - box.scrollTop - box.clientHeight < 600) loadNewer(); if (S.cur && (S.cur.unread || S.cur.mentions)) checkRead(); const nb = nearBottom(); $('#to-bottom').classList.toggle('hidden', nb); if (nb) { S.unseen = 0; $('#tb-count').textContent = ''; } });
   $('#to-bottom').onclick = () => { box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); };
   $('#msgs-inner').onclick = e => {
     const j = e.target.closest('[data-jump]'); if (j) return jumpTo(Number(j.dataset.jump));
