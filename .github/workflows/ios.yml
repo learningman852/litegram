@@ -41,6 +41,9 @@ jobs:
           restore-keys: tg-bazel-${{ hashFiles('ios/UPSTREAM') }}-
 
       - name: Apply LiteGram patches
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
         run: |
           cd /Users/Shared/telegram-ios
           python3 $GITHUB_WORKSPACE/ios/patch.py

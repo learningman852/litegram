@@ -29,6 +29,13 @@ edit("Telegram/BUILD", lambda s: s.replace("<key>CFBundleDisplayName</key>\n    
 # 3) build configuration for an unsigned (fake-codesigned) build: no Siri / iCloud entitlements
 cfg = json.loads((root / "build-system/appstore-configuration.json").read_text())
 cfg.update({"enable_siri": False, "enable_icloud": False, "is_appstore_build": "false"})
+# api_id 8 belongs to the official app; a re-signed build can't pass its app checks, so use the user's own
+import os
+if os.environ.get("TG_API_ID") and os.environ.get("TG_API_HASH"):
+    cfg["api_id"] = os.environ["TG_API_ID"].strip(); cfg["api_hash"] = os.environ["TG_API_HASH"].strip()
+    done.append("own api_id")
+else:
+    print("WARNING: TG_API_ID / TG_API_HASH secrets not set, falling back to the official api_id")
 (root / "build-system/litegram-configuration.json").write_text(json.dumps(cfg, indent=2))
 done.append("litegram-configuration.json")
 
