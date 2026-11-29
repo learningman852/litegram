@@ -55,7 +55,7 @@
 - **防撤回 + 编辑历史**：别人撤回或改过的消息都保留在本地，数据库是 SQLite。
 - **幽灵模式**：不发已读回执，不显示「正在输入」，保持离线状态。
 - **防截屏**：开启后，别的软件截屏或录屏时，LiteGram 的窗口会变成一片黑。
-- **防骚扰**：可以限制陌生人私聊、拉你进群。
+- **防骚扰**：一键设置陌生人不能拉你进群、隐藏手机号、陌生人私信自动归档并静音（同步到账号，手机上也生效）。
 
 ### 💬 聊天体验
 - **同步 Telegram 文件夹**，按手机上的规则显示聊天，分组多时可以放到左侧竖栏。
@@ -73,7 +73,7 @@
 
 ### 🖥️ 桌面集成
 - **系统通知**：带对方头像，点通知会打开对应聊天，并把窗口切到最前面。
-- **托盘**：关闭窗口时缩到托盘，可以开机静默启动。
+- **托盘**：关闭窗口时缩到托盘，图标上不显示未读红点。
 - **自动更新**：在软件里点一下就能升级。
 - **外观**：深色、浅色模式，7 种主题色，标题栏颜色跟随主题。
 - **代理**：支持 HTTP 和 SOCKS5。
@@ -86,18 +86,18 @@
 
 ## 安装
 
-1. 到 [Releases](https://github.com/learningman852/litegram/releases/latest) 下载 `LiteGram-Setup.exe`，装完就能用。也有免安装的便携版 `LiteGram-Portable.zip`。
+1. 到 [Releases](https://github.com/learningman852/litegram/releases/latest) 下载 `LiteGram-Setup.exe`，装完就能用。也有免安装的便携版 `LiteGram-Portable.exe`。
 2. 首次打开时，扫码或输入手机号登录。国内网络需要先在「设置 → 网络与翻译」里填好代理。
 3. 以后有新版本，在「设置 → 存储与账号」里点「检查更新」即可。
 
-> 需要 Windows 10 或 11。系统里要有 Microsoft Edge WebView2 Runtime，Win11 自带；Win10 没有的话，安装程序会提示你安装。
+> 需要 Windows 10 或 11，以及 Microsoft Edge WebView2 Runtime（Win11 和更新过的 Win10 都自带）。
 
 ## 数据存在哪里
 
 | 内容 | 位置 |
 | --- | --- |
 | 登录会话、设置、过滤规则 | `%APPDATA%\LiteGram` |
-| 防撤回 / 编辑历史数据库 | `%APPDATA%\LiteGram\messages.db` |
+| 防撤回 / 编辑历史数据库 | `%APPDATA%\LiteGram\archive.db` |
 | 日志（报问题时用） | `%APPDATA%\LiteGram\litegram.log`，也可以在设置里点「复制诊断日志」 |
 | 下载的文件 | `下载\LiteGram` |
 
@@ -113,7 +113,7 @@ python -m app.main
 ```
 
 - 如果只想改界面，可以在浏览器里打开 `app/ui/index.html?mock`，用假数据预览。参数可以叠加：加 `&dark` 看深色模式，加 `&auth` 看登录页。
-- 打包：用 GitHub Actions（`.github/workflows/build.yml`）。这一步先用 PyInstaller 打包，再用 Inno Setup 做安装包；推送带版本号的 tag 后，会自动创建 Release。
+- 打包：用 GitHub Actions（`.github/workflows/build.yml`）。这一步先用 PyInstaller 打包，再用 Inno Setup 做安装包；推送到 main 后会自动编译，版本号变化时自动发布 Release。
 
 ### 项目结构
 
