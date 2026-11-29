@@ -501,3 +501,14 @@ body.cmt-open .cmt-head{backdrop-filter:none!important;background:var(--panel)!i
 
 .ac-row{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)} .ac-row:last-child{border-bottom:0} .ac-row b{font-size:14px}
 .ac-row input[type=time]{border:1px solid var(--line);background:var(--panel-2);border-radius:8px;padding:5px 6px;color:var(--text)}
+
+/* big prev/next arrows on the sides of the stage */
+.pl-nav{position:absolute;top:50%;transform:translateY(-50%);z-index:6;width:52px;height:52px;border-radius:50%;border:1px solid rgba(255,255,255,.18);background:rgba(30,30,40,.35);backdrop-filter:blur(14px) saturate(1.4);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;opacity:.75;transition:opacity .2s,background .2s}
+.pl-nav:hover{opacity:1;background:rgba(60,60,80,.55)}
+.pl-nav svg{width:26px;height:26px}
+.pl-nav.l{left:18px}
+.pl-nav.r{right:92px}
+.pl-nav.r svg{transform:scaleX(-1)}
+.pl-nav.hidden{display:none}
+.player.idle .pl-nav{opacity:.25}
+.player:has(.pl-list:not(.hidden)) .pl-nav.r{right:438px}

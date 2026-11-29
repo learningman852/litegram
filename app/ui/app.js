@@ -918,6 +918,7 @@ function fitFrame() {
 window.addEventListener('resize', () => { if (!$('#player').classList.contains('hidden')) fitFrame(); });
 document.addEventListener('fullscreenchange', () => setTimeout(fitFrame, 50));
 function renderPlaylist() {
+  try { const n = P.list.length; $('#pl-navl').classList.toggle('hidden', n < 2 || P.i === 0); $('#pl-navr').classList.toggle('hidden', n < 2 || P.i >= n - 1); } catch (e) { }
   const box = $('#pll-items'); if (!box || $('#pl-list').classList.contains('hidden')) return;
   $('#pll-count').textContent = `${P.i + 1} / ${P.list.length}`;
   box.innerHTML = P.list.map((v, i) => {
@@ -957,7 +958,16 @@ function bindPlayer() {
   let idleT; const wake = () => { pl.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => { if (!vid.paused) pl.classList.add('idle'); }, 2500); };
   pl.addEventListener('mousemove', wake); vid.addEventListener('play', wake); vid.addEventListener('pause', () => { pl.classList.remove('idle'); clearTimeout(idleT); });
   // click the blurred area around the video to close (like a lightbox)
-  $('#pl-stage').addEventListener('click', e => { if (e.target.id === 'pl-stage' || e.target.id === 'pl-glow') closePlayer(); });
+  const chev = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>';
+  $('#pl-navl').innerHTML = chev; $('#pl-navr').innerHTML = chev;
+  $('#pl-navl').onclick = e => { e.stopPropagation(); $('#pl-prev').click(); };
+  $('#pl-navr').onclick = e => { e.stopPropagation(); $('#pl-next').click(); };
+  $('#pl-stage').addEventListener('click', e => {
+    if (e.target.id !== 'pl-stage' && e.target.id !== 'pl-glow') return;
+    // with more than one item, clicking the empty space left/right of the picture moves prev/next; close with × or Esc
+    if (P.list.length > 1) { const r = $('#pl-frame').getBoundingClientRect(); $(e.clientX < r.left + r.width / 2 ? '#pl-prev' : '#pl-next').click(); return; }
+    closePlayer();
+  });
   let wheelT = 0;
   $('#pl-stage').addEventListener('wheel', e => { if (!P.gallery || !(P.list[P.i] || {}).photo) return; e.preventDefault(); if (Date.now() < wheelT || Math.abs(e.deltaY) < 15) return; wheelT = Date.now() + 250; $((e.deltaY > 0) ? '#pl-next' : '#pl-prev').click(); }, { passive: false });
   // ambient glow: sample the poster/frame colour
