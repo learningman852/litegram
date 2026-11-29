@@ -323,7 +323,13 @@ function dialogHTML(d) {
     <div class="d-body"><div class="d-top"><div class="d-title">${KIND_ICO[d.kind] ? `<span class="d-ico">${ICON[KIND_ICO[d.kind]]}</span>` : ''}<span style="overflow:hidden;text-overflow:ellipsis">${esc(d.title)}</span>${d.verified ? `<span class="verified">${ICON.verified}</span>` : ''}${d.muted ? `<span class="d-ico">${ICON.bellOff}</span>` : ''}</div><span class="d-time">${dlgTime(d.date)}</span></div>
     <div class="d-bot"><div class="d-last">${typing ? '<span style="color:var(--accent)">正在输入…</span>' : esc(d.last)}</div>${d.mentions ? '<span class="badge at">@</span>' : ''}${d.unread ? `<span class="badge ${d.muted ? 'muted' : ''}">${d.unread > 999 ? '999+' : d.unread}</span>` : d.pinned ? `<span class="d-ico">${ICON.pin}</span>` : ''}</div></div></div>`;
 }
+// dialog list: coalesce bursts of updates into one paint, render the top of the list first and the rest when idle
+let _rdPending = false, _rdChunk = 0;
 function renderDialogs() {
+  if (_rdPending) return; _rdPending = true;
+  requestAnimationFrame(() => { _rdPending = false; renderDialogsNow(); });
+}
+function renderDialogsNow() {
   const q = S.query.trim().toLowerCase();
   let list = S.dialogs.filter(d => folderMatch(d, S.folder) || (q && true));
   if (q) list = S.dialogs.filter(d => d.title.toLowerCase().includes(q) || (d.username || '').toLowerCase().includes(q));
@@ -332,10 +338,14 @@ function renderDialogs() {
     const pin = id => { const i = tf.pinned.indexOf(id); return i < 0 ? 1e9 : i; };
     list.sort((a, b) => (pin(a.id) - pin(b.id)) || (new Date(b.date) - new Date(a.date)));
   } else list.sort((a, b) => (b.pinned - a.pinned) || (new Date(b.date) - new Date(a.date)));
-  let html = list.map(dialogHTML).join('');
+  const FIRST = 80, box = $('#dlg-list'), keepTop = box.scrollTop;
+  const head = list.slice(0, Math.max(FIRST, Math.ceil((keepTop + box.clientHeight) / 60) + 20)), rest = list.slice(head.length);
+  let html = head.map(dialogHTML).join('');
+  const chunk = ++_rdChunk;
+  if (rest.length) setTimeout(() => { if (chunk !== _rdChunk) return; const tmp = document.createElement('template'); tmp.innerHTML = rest.map(dialogHTML).join(''); const tail = box.querySelector('.list-head'); box.insertBefore(tmp.content, tail || null); observeAvatars(box); }, 30);
   if (S.globalRes) html += `<div class="list-head">全网搜索</div>` + (S.globalRes.length ? S.globalRes.map(r => `<div class="dlg" data-gid="${r.id}">${avatarHTML(r.id, r.title)}<div class="d-body"><div class="d-title">${esc(r.title)}</div><div class="d-last">${r.username ? '@' + esc(r.username) : ''}${r.members ? ' · ' + r.members + ' 人' : ''}</div></div></div>`).join('') : '<div class="list-head" style="font-weight:400">没找到</div>');
   if (!html) html = `<div class="empty" style="padding:40px 10px"><p class="muted">这里空空的</p></div>`;
-  $('#dlg-list').innerHTML = html; observeAvatars($('#dlg-list'));
+  box.innerHTML = html; box.scrollTop = keepTop; observeAvatars(box);
 }
 function upsertDialog(chatId, msg) {
   let d = S.dialogs.find(x => x.id === chatId);
@@ -374,7 +384,7 @@ async function prefetchChat(id) {
 }
 function markActiveDialog(id) {
   $$('#dlg-list .dlg.on').forEach(el => el.classList.remove('on'));
-  const el = $(`#dlg-list .dlg[data-id="${id}"]`); if (el) el.classList.add('on'); else renderDialogs();
+  const el = $(`#dlg-list .dlg[data-id="${id}"]`); if (el) el.classList.add('on'); else renderDialogsNow();
 }
 async function openChat(id) {
   const d = S.dialogs.find(x => x.id === id) || (S.globalRes || []).find(x => x.id === id);
@@ -508,6 +518,26 @@ function msgHTML(m, prev, next) {
   const cls = ['bubble', onlyMedia ? 'media-only' : '', md && md.kind === 'sticker' ? 'sticker' : '', m.deleted ? 'deleted' : ''].join(' ');
   return `<div class="mrow ${m.out ? 'out' : ''} ${first ? 'first' : ''} ${last ? 'last' : ''}" data-mid="${m.id}">${av}<div class="${cls}">${inner}</div></div>`;
 }
+// a single new message at the bottom: add just that bubble instead of re-rendering the whole chat
+function appendMsgFast(m, prev, toBottom) {
+  try {
+    if (!prev || m.grouped || m.service || S.showFiltered || S.findQ || filterOf(m) || isAlbumish(prev)) return false;
+    if (new Date(m.date).toDateString() !== new Date(prev.date).toDateString()) return false;
+    const inner = $('#msgs-inner'), last = inner.lastElementChild;
+    if (!last || !last.matches('[data-mid="' + prev.id + '"]')) return false;
+    const tmp = document.createElement('template'); tmp.innerHTML = msgHTML(m, prev, null);
+    const node = tmp.content.firstElementChild; if (!node) return false;
+    // the previous bubble is no longer the last of its run: re-render it with its new neighbour
+    const pp = S.msgs[S.msgs.length - 3] || null, t2 = document.createElement('template'); t2.innerHTML = msgHTML(prev, pp, m);
+    if (t2.content.firstElementChild) last.replaceWith(t2.content.firstElementChild);
+    inner.appendChild(node);
+    observeAvatars(inner); $$('[data-media]', node).forEach(b => { if (S.media.has(b.dataset.media)) loadMedia(b); else mObs.observe(b); });
+    if (toBottom) { const box = $('#msgs'); box.scrollTop = box.scrollHeight; }
+    try { renderBotUI(); } catch (e) { }
+    return true;
+  } catch (e) { return false; }
+}
+const isAlbumish = m => !!(m && m.grouped);
 function renderMsgs(toBottom, keepAnchor) {
   const box = $('#msgs'), inner = $('#msgs-inner');
   const oldH = box.scrollHeight, oldTop = box.scrollTop;
@@ -1477,7 +1507,8 @@ window.onCore = ev => {
       upsertDialog(d.chat, d.msg);
       S.typing.delete(d.chat);
       if (S.cur && S.cur.id === d.chat && !S.msgs.some(x => x.id === d.msg.id)) {
-        const nb = nearBottom(); S.msgs.push(d.msg); renderMsgs(nb);
+        const nb = nearBottom(); const prev = S.msgs[S.msgs.length - 1]; S.msgs.push(d.msg);
+        if (!appendMsgFast(d.msg, prev, nb)) renderMsgs(nb);
         if (!nb && !d.msg.out) { S.unseen++; $('#tb-count').textContent = S.unseen; }
         if (document.hasFocus() && !d.msg.out) API.mark_read(d.chat).then(r => { if (r && r.ok && r.data !== 'ghost') { const dl = S.dialogs.find(x => x.id === d.chat); if (dl) { dl.unread = 0; renderDialogs(); } } });
         renderHead();

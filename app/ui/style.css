@@ -458,3 +458,14 @@ body.rail-mode #btn-menu{display:none}
 
 .msg-skel{display:flex;flex-direction:column;gap:10px;padding:18px 0}
 .msg-skel .mrow{display:flex} .msg-skel .mrow.out{justify-content:flex-end} .msg-skel .bubble{border-radius:16px;max-width:none}
+
+/* ---- smoothness: no live blur over scrolling content, let the browser skip off-screen rows ---- */
+.chat-head{backdrop-filter:none!important;background:var(--panel)!important}
+body.cmt-open .cmt-head{backdrop-filter:none!important;background:var(--panel)!important}
+.day{backdrop-filter:none!important;background:color-mix(in srgb,var(--panel) 92%,transparent)!important}
+.dlg{content-visibility:auto;contain-intrinsic-size:auto 64px}
+.dlg-list,#dlg-list{contain:content;overscroll-behavior:contain}
+#msgs{overscroll-behavior:contain;will-change:scroll-position}
+.media-box img{content-visibility:auto}
+.vgrid .vcard,.cw-item,.pll-item{content-visibility:auto;contain-intrinsic-size:auto 180px}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
