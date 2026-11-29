@@ -498,3 +498,6 @@ body.cmt-open .cmt-head{backdrop-filter:none!important;background:var(--panel)!i
 #pl-img.hidden,#pl-video.hidden{display:none}
 .player.pl-photo .pl-vonly{display:none!important}
 .player.pl-photo .pl-frame{background:transparent!important;box-shadow:none}
+
+.ac-row{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)} .ac-row:last-child{border-bottom:0} .ac-row b{font-size:14px}
+.ac-row input[type=time]{border:1px solid var(--line);background:var(--panel-2);border-radius:8px;padding:5px 6px;color:var(--text)}

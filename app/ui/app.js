@@ -457,6 +457,19 @@ async function jumpLatest(id) {
   } else { const box = $('#msgs'); box.scrollTop = box.scrollHeight; }
   setTimeout(checkRead, 200);
 }
+// ---------- bot auto check-in ----------
+function autoclickDialog(label) {
+  const d = S.cur;
+  modalSmall(`<h2 style="font-size:17px">每日自动签到</h2><p class="muted small" style="margin-top:4px">每天到点自动在「${esc(d.title)}」里点「${esc(label)}」。如果按钮已经不在了，会先发一条命令把菜单叫出来再点。</p>
+    <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:10px;margin-top:12px">
+      <label>按钮里包含的文字<input id="ac-btn" value="${esc(label.replace(/^[^\p{L}\p{N}]+/u, '').trim() || label)}"></label>
+      <div class="row2" style="margin:0"><label>每天几点<input id="ac-time" type="time" value="09:00"></label><label>菜单不在时先发<input id="ac-cmd" value="/start"></label></div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn ghost" onclick="closeModal()">取消</button><button class="btn" id="ac-test">保存并马上试一次</button><button class="btn primary" id="ac-ok">保存</button></div>`);
+  const save = async () => { const l = await tryCall('autoclick_add', d.id, d.title, $('#ac-btn').value.trim() || label, $('#ac-cmd').value.trim() || '/start', $('#ac-time').value || '09:00'); if (l) S.cfg.autoclick = l; return l; };
+  $('#ac-ok').onclick = async () => { if (await save()) { closeModal(); toast('已设置自动签到', `每天 ${$('#ac-time') ? '' : ''}${(S.cfg.autoclick.at(-1) || {}).time} 自动点`); } };
+  $('#ac-test').onclick = async () => { const l = await save(); if (!l) return; $('#ac-test').disabled = true; $('#ac-test').textContent = '签到中…'; const r = await tryCall('autoclick_now', l.length - 1); closeModal(); if (r) { S.cfg.autoclick = r.list; toast(r.ok ? '签到完成' : '签到失败', (r.text || '').slice(0, 120), r.ok ? '' : 'err'); } };
+}
 async function loadNewer() {
   if (S.loadingNew || !S.hasNewer || !S.cur || !S.msgs.length) return;
   S.loadingNew = true; const id = S.cur.id, last = S.msgs[S.msgs.length - 1].id;
@@ -1437,7 +1450,7 @@ async function toggleInfo() {
 // ---------- modal / settings ----------
 function closeModal() { $('#modal').classList.add('hidden'); $('#modal-card').className = 'modal-card'; }
 function modalSmall(html) { const c = $('#modal-card'); c.className = 'modal-card small'; c.innerHTML = `<button class="icon-btn close-x" onclick="closeModal()">${ICON.x}</button>` + html; $('#modal').classList.remove('hidden'); }
-const SET_TABS = [['filter', 'filter', '消息过滤'], ['ai', 'bot', 'AI 识别广告'], ['privacy', 'ban', '防骚扰与隐私'], ['ghost', 'ghost', '幽灵模式'], ['shield', 'shield', '防撤回'], ['look', 'palette', '外观'], ['net', 'wifi', '网络与翻译'], ['data', 'database', '存储与账号']];
+const SET_TABS = [['filter', 'filter', '消息过滤'], ['ai', 'bot', 'AI 识别广告'], ['auto', 'clock', '自动签到'], ['privacy', 'ban', '防骚扰与隐私'], ['ghost', 'ghost', '幽灵模式'], ['shield', 'shield', '防撤回'], ['look', 'palette', '外观'], ['net', 'wifi', '网络与翻译'], ['data', 'database', '存储与账号']];
 let setTab = 'filter', draft = null;
 function openSettings(tab) {
   draft = JSON.parse(JSON.stringify(S.cfg)); setTab = tab || setTab;
@@ -1465,6 +1478,13 @@ function drawSet() {
     <div class="card" id="priv-box"><div class="skeleton" style="height:180px;border-radius:10px;margin:10px 0"></div></div>
     <div class="card">${opt('s-feed-muted', '频道动态里包含已静音的频道', '默认不显示静音频道的更新', S.cfg.feed_include_muted)}${opt('s-shot', '防截屏', '截图、录屏、共享屏幕时这个窗口显示为黑块（Win10 2004 以上）', S.cfg.screen_privacy)}</div>
     <p class="muted small">本客户端只在你点开时加载图片缩略图，文件从不自动下载，不怕木马自动下载。</p>`;
+  } else if (setTab === 'auto') {
+    const L = S.cfg.autoclick || [];
+    h = `<h2>自动签到</h2><p class="desc">每天到点自动点机器人的按钮（签到、领取之类）。在机器人消息的按钮上点右键 →「每天自动点…」就能添加。LiteGram 需要开着（托盘里也行）。</p>
+    <div class="card">${L.map((t, i) => `<div class="ac-row"><div style="flex:1;min-width:0"><b>${esc(t.title || t.chat)}</b> · 点「${esc(t.button)}」<div class="muted small">${t.at ? `${t.at} ${t.ok ? '✅' : '❌'} ${esc((t.result || '').slice(0, 60))}` : '还没执行过'}</div></div>
+      <input type="time" data-act="${i}" value="${esc(t.time || '09:00')}" style="width:92px"><label class="switch-line" style="margin:0"><input type="checkbox" class="switch" data-aon="${i}" ${t.off ? '' : 'checked'}></label>
+      <button class="btn small" data-arun="${i}">现在签</button><button class="icon-btn small" data-adel="${i}" title="删除">${ICON.x}</button></div>`).join('') || '<p class="muted small" style="padding:16px">还没有。去机器人对话里，右键「签到」按钮添加。</p>'}</div>
+    <div class="card">${opt('s-ac-notify', '签到后弹通知告诉我结果', '', S.cfg.autoclick_notify !== false)}</div>`;
   } else if (setTab === 'ai') {
     const a = { enabled: false, provider: 'jev', base_url: 'https://api.typesafe.ai/v1/systemone', model: 'jev-latest', api_key: '', use_proxy: true, action: 'collapse', in_feed: true, threshold: 0.7, ...(draft.ai || {}) };
     h = `<h2>AI 识别广告</h2><p class="desc">关键词抓不住的软广、引流、喊单交给 AI 判断。默认用 TypeSafe 的 Jev：专门做「是/否」判断的模型，一次请求判断几十条、约 0.1 秒，每百万字符只要几分钱；也能换成 DeepSeek 或 OpenAI。只判断群聊和频道评论区（频道自己发的帖子不判断），私聊不发送；每条只判断一次，结果存在本机。</p>
@@ -1519,6 +1539,20 @@ function drawSet() {
   const sh = $('#s-shot'); if (sh) sh.onchange = async () => { S.cfg.screen_privacy = sh.checked; await tryCall('save_config', { screen_privacy: sh.checked }); await tryCall('set_screen_privacy', sh.checked); toast(sh.checked ? '已开启防截屏' : '已关闭防截屏'); };
   quick('s-auto-upd', 'auto_update'); quick('s-tray', 'close_to_tray'); quick('s-auto-ins', 'auto_install'); quick('s-feed-muted', 'feed_include_muted');
   if (setTab === 'privacy') loadPrivacy();
+  if (setTab === 'auto') {
+    const body = $('#set-body') || document;
+    body.onchange = async e => {
+      const t = e.target;
+      if (t.dataset.act != null) { const l = await tryCall('autoclick_update', +t.dataset.act, { time: t.value }); if (l) S.cfg.autoclick = l; }
+      if (t.dataset.aon != null) { const l = await tryCall('autoclick_update', +t.dataset.aon, { off: !t.checked }); if (l) S.cfg.autoclick = l; }
+      if (t.id === 's-ac-notify') { S.cfg.autoclick_notify = t.checked; tryCall('save_config', { autoclick_notify: t.checked }); }
+    };
+    body.onclick = async e => {
+      const run = e.target.closest('[data-arun]'), del = e.target.closest('[data-adel]');
+      if (run) { run.disabled = true; run.textContent = '签到中…'; const r = await tryCall('autoclick_now', +run.dataset.arun); if (r) { S.cfg.autoclick = r.list; toast(r.ok ? '签到完成' : '签到失败', (r.text || '').slice(0, 120), r.ok ? '' : 'err'); } drawSet(); }
+      if (del) { const l = await tryCall('autoclick_remove', +del.dataset.adel); if (l) { S.cfg.autoclick = l; drawSet(); } }
+    };
+  }
   if (setTab === 'ai') {
     const renderLearn = () => { const box = $('#learn-list'); if (!box) return; const all = [...LEARN.ads.map(e => [e, 1]), ...LEARN.oks.map(e => [e, 0])]; box.innerHTML = all.length ? all.reverse().slice(0, 60).map(([e, ad]) => `<div class="learn-row"><span class="tag ${ad ? 'bad' : 'good'}">${ad ? '广告' : '不是'}</span><span class="lt">${esc(e.t.slice(0, 90))}</span><button class="icon-btn small" data-forget="${esc(e.t)}" title="忘掉这条">${ICON.x}</button></div>`).join('') : '<p class="muted small" style="margin-top:8px">还没有标记过</p>'; };
     renderLearn();
@@ -1762,7 +1796,13 @@ function bindStatic() {
     const sn = e.target.closest('[data-sender]'); if (sn) { const n = sn.textContent; $('#input').value += '@' + n + ' '; $('#input').focus(); }
   };
   $('#filter-bar').onclick = e => { if (e.target.id === 'toggle-filtered') { S.showFiltered = !S.showFiltered; renderMsgs(); } };
-  $('#msgs-inner').oncontextmenu = e => { const r = e.target.closest('.mrow'); if (!r) return; const m = S.msgs.find(x => x.id === Number(r.dataset.mid)); if (m) msgCtx(e, m); };
+  $('#msgs-inner').oncontextmenu = e => {
+    const bb = e.target.closest('[data-btn]');
+    if (bb && S.cur) { e.preventDefault(); const label = bb.textContent.replace('↗', '').trim(); return showCtx(e.clientX, e.clientY, [
+      { icon: 'clock', label: `每天自动点「${label.slice(0, 12)}」`, fn: () => autoclickDialog(label) },
+      { icon: 'bot', label: '现在点一下', fn: () => clickBotButton(bb) },
+    ]); }
+    const r = e.target.closest('.mrow'); if (!r) return; const m = S.msgs.find(x => x.id === Number(r.dataset.mid)); if (m) msgCtx(e, m); };
   $('#msgs-inner').ondblclick = e => { if (e.target.closest('.text, .sname, .fwd, .webp, .fb-name')) return; const r = e.target.closest('.mrow'); if (!r || S.cur.kind === 'channel') return; const m = S.msgs.find(x => x.id === Number(r.dataset.mid)); if (m) { getSelection().removeAllRanges(); setReply(m); } };
   $('#viewer').onclick = e => { if (e.target.closest('.vw-nav, video')) return; closeViewer(); };
   $('#vw-prev').onclick = () => viewerStep(-1); $('#vw-next').onclick = () => viewerStep(1);

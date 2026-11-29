@@ -41,7 +41,7 @@ DEFAULT_CFG = {
     "ghost": {"no_read": False, "no_typing": False, "offline": False},
     "antirecall": True,
     "translate_to": "zh-CN",
-    "theme": "light", "accent": "#3b82f6", "notify": True, "notify_mentions": True, "auto_update": True, "auto_install": True, "dl_boost": 8, "cmt_filter": {"no_media_only": True, "no_channel": False, "no_media": False, "blur": True}, "time_seconds": False, "hide_all_folder": False, "screen_privacy": False,
+    "theme": "light", "accent": "#3b82f6", "notify": True, "notify_mentions": True, "auto_update": True, "auto_install": True, "dl_boost": 8, "autoclick": [], "cmt_filter": {"no_media_only": True, "no_channel": False, "no_media": False, "blur": True}, "time_seconds": False, "hide_all_folder": False, "screen_privacy": False,
     "ai": {"enabled": False, "provider": "jev", "base_url": "https://api.typesafe.ai/v1/systemone", "model": "jev-latest",
            "api_key": "", "use_proxy": True, "action": "collapse", "in_feed": True, "threshold": 0.7}, "close_to_tray": True, "send_translate_to": "en", "auto_tr_chats": [],
 }
@@ -250,6 +250,96 @@ class Core:
         self.me = await self.client.get_me()
         await self._load_mute_defaults()
         self._apply_ghost()
+        if not getattr(self, "_ac_task", None):
+            self._ac_task = asyncio.ensure_future(self._autoclick_loop())
+
+    # ---------- bot auto check-in: press a bot's button once a day ----------
+    async def _autoclick_loop(self):
+        await asyncio.sleep(20)
+        while True:
+            try:
+                now = datetime.now(); today = now.strftime("%Y-%m-%d")
+                for i, t in enumerate(list(self.cfg.get("autoclick") or [])):
+                    if t.get("off") or t.get("last") == today: continue
+                    hh, mm = (t.get("time") or "09:00").split(":")
+                    if (now.hour, now.minute) < (int(hh), int(mm)): continue
+                    res = await self._autoclick_do(t)
+                    t["last"] = today; t["result"] = res.get("text", ""); t["ok"] = res.get("ok", False); t["at"] = now.strftime("%m-%d %H:%M")
+                    save_cfg(self.cfg)
+                    log(f"autoclick {t.get('title')}: {res}")
+                    self.emit("autoclick", {"title": t.get("title"), **res})
+                    if self.cfg.get("autoclick_notify", True):
+                        try: self.toast(f"{t.get('title') or '机器人'} 自动签到" + ("" if res.get("ok") else "失败"), res.get("text", "")[:120], t.get("chat"))
+                        except Exception: pass
+                    await asyncio.sleep(3)
+            except Exception as e:
+                log(f"autoclick loop: {e}")
+            await asyncio.sleep(60)
+
+    def _find_button(self, m, kw):
+        if not m or not m.buttons: return None
+        for r, row in enumerate(m.buttons):
+            for c, b in enumerate(row):
+                txt = (b.text or "")
+                if kw and kw in txt and not isinstance(b.button, types.KeyboardButtonUrl): return (r, c, txt)
+        return None
+
+    async def _autoclick_do(self, t):
+        e = await self._entity(int(t["chat"])); kw = t.get("button") or "签到"
+        async def try_recent():
+            for m in await self.client.get_messages(e, limit=15):
+                if m.out: continue
+                hit = self._find_button(m, kw)
+                if hit: return m, hit
+            return None, None
+        m, hit = await try_recent()
+        if not hit:
+            # the menu isn't on screen any more: ask for it again (usually /start), then look for the button
+            await self.client.send_message(e, t.get("cmd") or "/start")
+            for _ in range(10):
+                await asyncio.sleep(1.5)
+                m, hit = await try_recent()
+                if hit: break
+        if not hit: return {"ok": False, "text": f"没找到「{kw}」按钮"}
+        r, c, label = hit
+        reply_before = (await self.client.get_messages(e, limit=1))[0].id
+        try:
+            ans = await m.buttons[r][c].click()
+        except Exception as ex:
+            return {"ok": False, "text": f"点「{label}」失败：{ex}"}
+        text = (getattr(ans, "message", None) or "").strip()
+        if not text:
+            await asyncio.sleep(2)
+            new = [x for x in await self.client.get_messages(e, limit=5) if x.id > reply_before and not x.out]
+            m2 = await self.client.get_messages(e, ids=m.id)
+            text = (new[0].message if new else (m2.message if m2 and m2.edit_date else "")) or f"已点「{label}」"
+        return {"ok": True, "text": text}
+
+    @safe
+    def autoclick_add(self, chat_id, title, button, cmd="/start", at="09:00"):
+        lst = self.cfg.setdefault("autoclick", [])
+        lst[:] = [x for x in lst if not (int(x["chat"]) == int(chat_id) and x.get("button") == button)]
+        lst.append({"chat": int(chat_id), "title": title, "button": button, "cmd": cmd or "/start", "time": at or "09:00", "last": ""})
+        save_cfg(self.cfg); return lst
+
+    @safe
+    def autoclick_remove(self, i):
+        lst = self.cfg.setdefault("autoclick", [])
+        if 0 <= int(i) < len(lst): lst.pop(int(i))
+        save_cfg(self.cfg); return lst
+
+    @safe
+    def autoclick_update(self, i, patch):
+        lst = self.cfg.setdefault("autoclick", [])
+        lst[int(i)].update({k: v for k, v in patch.items() if k in ("time", "cmd", "button", "off")})
+        save_cfg(self.cfg); return lst
+
+    @safe
+    def autoclick_now(self, i):
+        t = self.cfg["autoclick"][int(i)]
+        res = self.run(self._autoclick_do(t), 60)
+        t["last"] = datetime.now().strftime("%Y-%m-%d"); t["result"] = res.get("text", ""); t["ok"] = res.get("ok", False); t["at"] = datetime.now().strftime("%m-%d %H:%M")
+        save_cfg(self.cfg); return {**res, "list": self.cfg["autoclick"]}
 
     @staticmethod
     def _is_muted(settings):
