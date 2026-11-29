@@ -32,6 +32,28 @@ cfg.update({"enable_siri": False, "enable_icloud": False, "is_appstore_build": "
 (root / "build-system/litegram-configuration.json").write_text(json.dumps(cfg, indent=2))
 done.append("litegram-configuration.json")
 
+# 5) self-signed installs usually have no App Group entitlement: containerURL() is nil and the stock app
+#    stops on a blank screen ("Error 2"). Fall back to the app's own Documents folder so it boots.
+def app_group_fallback(s):
+    s = s.replace("""        configuration.sharedContainerIdentifier = appGroupName""",
+                  """        if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName) != nil {
+            configuration.sharedContainerIdentifier = appGroupName
+        }""", 1)
+    return s.replace("""        guard let appGroupUrl = maybeAppGroupUrl else {
+            self.mainWindow?.presentNative(UIAlertController(title: nil, message: "Error 2", preferredStyle: .alert))
+            return true
+        }""", """        // LiteGram: no App Group when self-signed -> keep data in Documents instead of stopping with "Error 2"
+        let appGroupUrl: URL
+        if let existing = maybeAppGroupUrl {
+            appGroupUrl = existing
+        } else {
+            let documentsUrl = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            let fallbackUrl = documentsUrl.appendingPathComponent("litegram-shared", isDirectory: true)
+            let _ = try? FileManager.default.createDirectory(at: fallbackUrl, withIntermediateDirectories: true, attributes: nil)
+            appGroupUrl = fallbackUrl
+        }""", 1)
+edit("submodules/TelegramUI/Sources/AppDelegate.swift", app_group_fallback, "app group fallback for self-signed installs")
+
 # 4) upstream's fake provisioning profiles expire; use re-signed copies with a later ExpirationDate
 import shutil
 here = pathlib.Path(__file__).resolve().parent / "profiles"
