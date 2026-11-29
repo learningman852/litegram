@@ -391,7 +391,7 @@ async function openChat(id) {
   if (!d) return;
   if (document.body.classList.contains('cmt-open')) closeComments();
   if (S.cur && S.msgs.length && !S.findQ && !S.fromMode) cacheMsgs(S.cur.id, S.msgs);
-  S.fromMode = false; S.hasNewer = false; S.unreadFrom = 0; S.readSent = 0;
+  S.fromMode = false; S.hasNewer = false; S.unreadFrom = 0; S.readSent = 0; const seq = S.openSeq = (S.openSeq || 0) + 1;
   S.cur = d; S.msgs = []; S.noMore = false; S.reply = null; S.editing = null; S.showFiltered = false; S.unseen = 0; S.findQ = '';
   $('#empty').classList.add('hidden'); $('#feed-view').classList.add('hidden'); $('#video-view').classList.add('hidden'); $('#chat-view').classList.remove('hidden'); $('#find-bar').classList.add('hidden');
   $('#reply-bar').classList.add('hidden'); $('#info-panel').classList.add('hidden');
@@ -403,7 +403,7 @@ async function openChat(id) {
   if (d.unread > 0 && d.read_max && d.kind !== 'bot') {
     $('#msgs-inner').innerHTML = '<div class="msg-skel">' + [62, 40, 75].map((w, i) => `<div class="mrow ${i % 2 ? 'out' : ''}"><div class="bubble skeleton" style="width:${w}%;height:38px"></div></div>`).join('') + '</div>';
     const r = await API.get_unread_page(id, d.read_max, 15, 50);
-    if (!S.cur || S.cur.id !== id) return;
+    if (!S.cur || S.cur.id !== id || S.openSeq !== seq) return;
     if (r && r.ok) {
       S.msgs = r.data.msgs; S.hasNewer = r.data.has_newer; S.unreadFrom = d.read_max; S.readSent = d.read_max;
       renderMsgs(false); scrollToUnread(); setTimeout(checkRead, 400); return;
@@ -413,7 +413,7 @@ async function openChat(id) {
   if (cached) { S.msgs = cached.msgs.slice(); renderMsgs(true); }
   else $('#msgs-inner').innerHTML = '<div class="msg-skel">' + [62, 40, 75, 52, 30].map((w, i) => `<div class="mrow ${i % 2 ? 'out' : ''}"><div class="bubble skeleton" style="width:${w}%;height:${i === 2 ? 64 : 38}px"></div></div>`).join('') + '</div>';
   const ms = await tryCall('get_messages', id, 0, 50);
-  if (!S.cur || S.cur.id !== id || !ms) return;
+  if (!S.cur || S.cur.id !== id || !ms || S.openSeq !== seq) return;
   // keep anything that arrived live while we were loading
   const have = new Set(ms.map(x => x.id)), extra = S.msgs.filter(x => !have.has(x.id) && x.id > (ms.length ? ms[ms.length - 1].id : 0));
   const fresh = ms.concat(extra);
@@ -443,6 +443,19 @@ function checkRead() {
   markActiveDialog(d.id); const el = $(`#dlg-list .dlg[data-id="${d.id}"]`); if (el) { const tmp = document.createElement('template'); tmp.innerHTML = dialogHTML(d); el.replaceWith(tmp.content.firstElementChild); }
   renderFolders();
   clearTimeout(_mrT); const cid = d.id; _mrT = setTimeout(() => API.mark_read(cid, maxVis), 400);
+}
+// double-click a chat (or the ↓ button): skip the unread backlog and go to the newest message
+async function jumpLatest(id) {
+  if (!S.cur || S.cur.id !== id) openChat(id);
+  if (!S.cur || S.cur.id !== id) return;
+  const seq = S.openSeq = (S.openSeq || 0) + 1;
+  if (S.hasNewer || S.unreadFrom || (S.cur.unread > 0 && S.cur.read_max)) {
+    const ms = await tryCall('get_messages', id, 0, 50);
+    if (!ms || !S.cur || S.cur.id !== id || S.openSeq !== seq) return;
+    S.msgs = ms; S.hasNewer = false; S.unreadFrom = 0; S.noMore = false; cacheMsgs(id, ms);
+    renderMsgs(true);
+  } else { const box = $('#msgs'); box.scrollTop = box.scrollHeight; }
+  setTimeout(checkRead, 200);
 }
 async function loadNewer() {
   if (S.loadingNew || !S.hasNewer || !S.cur || !S.msgs.length) return;
@@ -1653,6 +1666,7 @@ function bindStatic() {
   $('#folders').addEventListener('wheel', e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); $('#folders').scrollLeft += e.deltaY; } }, { passive: false });
   $('#folders').onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; S.folder = b.dataset.f; renderFolders(); renderDialogs(); };
   $('#dlg-list').onclick = e => { const d = e.target.closest('.dlg'); if (!d) return; if (d.dataset.gid) { const id = Number(d.dataset.gid); const r = S.globalRes.find(x => x.id === id); if (!S.dialogs.some(x => x.id === id)) S.dialogs.push({ ...r, unread: 0, mentions: 0, last: '', date: null, has_photo: true, temp: true }); openChat(id); } else openChat(Number(d.dataset.id)); };
+  $('#dlg-list').addEventListener('dblclick', e => { const el = e.target.closest('.dlg[data-id]'); if (!el) return; e.preventDefault(); getSelection().removeAllRanges(); jumpLatest(Number(el.dataset.id)); });
   let hovT; $('#dlg-list').addEventListener('mouseover', e => { const el = e.target.closest('.dlg[data-id]'); if (!el) return; clearTimeout(hovT); hovT = setTimeout(() => prefetchChat(Number(el.dataset.id)), 120); });
   $('#dlg-list').oncontextmenu = e => {
     const el = e.target.closest('.dlg[data-id]'); if (!el) return; e.preventDefault();
@@ -1672,7 +1686,7 @@ function bindStatic() {
   // chat
   const box = $('#msgs');
   box.addEventListener('scroll', () => { if (box.scrollTop < 300) loadOlder(); if (S.hasNewer && box.scrollHeight - box.scrollTop - box.clientHeight < 600) loadNewer(); if (S.cur && (S.cur.unread || S.cur.mentions)) checkRead(); const nb = nearBottom(); $('#to-bottom').classList.toggle('hidden', nb); if (nb) { S.unseen = 0; $('#tb-count').textContent = ''; } });
-  $('#to-bottom').onclick = () => { box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); };
+  $('#to-bottom').onclick = () => { if (S.hasNewer && S.cur) return jumpLatest(S.cur.id); box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); };
   $('#msgs-inner').onclick = e => {
     const j = e.target.closest('[data-jump]'); if (j) return jumpTo(Number(j.dataset.jump));
     const h = e.target.closest('[data-hist]'); if (h) return showHistory(S.msgs.find(m => m.id === Number(h.dataset.hist)));
