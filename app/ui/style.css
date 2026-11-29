@@ -479,3 +479,16 @@ body.cmt-open .cmt-head{backdrop-filter:none!important;background:var(--panel)!i
 
 .viewer video{max-width:94vw;max-height:90vh;border-radius:10px;background:#000;outline:none}
 .viewer video.hidden,.viewer img.hidden{display:none}
+
+/* v1.10.4: video fills the stage, controls live in a vertical rail on the right */
+.player .pl-stage{padding:8px 84px 8px 16px!important}
+.player:fullscreen .pl-stage{padding:0 72px 0 0!important}
+.pl-bar{left:auto!important;right:14px!important;top:50%!important;bottom:auto!important;transform:translateY(-50%)!important;flex-direction:column!important;padding:10px 7px!important;gap:6px!important;max-width:none!important;max-height:calc(100% - 28px);overflow-y:auto;border-radius:20px!important}
+.player.idle .pl-bar{transform:translateY(-50%) translateX(10px)!important}
+.pl-bar .pl-spacer{display:none}
+.pl-bar .pl-btn{width:44px;height:38px;padding:0;justify-content:center}
+.pl-bar .pl-sel{width:52px;padding:4px 2px;text-align:center}
+.pl-bar .pl-auto{flex-direction:column;gap:3px;font-size:10.5px;text-align:center;line-height:1.1;width:52px}
+.pl-top{padding-right:96px!important}
+.player .pl-list:not(.hidden)~.pl-bar,.player:has(.pl-list:not(.hidden)) .pl-bar{right:360px!important}
+.pl-list{bottom:14px!important}
