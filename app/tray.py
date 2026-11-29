@@ -67,6 +67,8 @@ class Tray:
         try:
             self.window.show(); self.window.restore()
         except Exception: pass
+        try: self.core.bring_front()
+        except Exception: pass
         self._js("window.focus()")
 
     def hide(self):

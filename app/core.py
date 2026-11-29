@@ -1001,6 +1001,32 @@ class Core:
         log(f"fast download {name}: {size/1048576:.1f} MB in {time.time()-t0:.1f}s x{parts}")
         return path
 
+    def _hwnd(self):
+        import ctypes
+        try: return int(self.window.native.Handle.ToInt64())
+        except Exception: return ctypes.windll.user32.FindWindowW(None, APP)
+
+    def bring_front(self):
+        """Windows blocks background apps from stealing focus; restore the window and push it to the front anyway."""
+        if os.name != "nt": return
+        import ctypes, time as _t
+        u = ctypes.windll.user32
+        h = self._hwnd()
+        if not h: return
+        SW_RESTORE, SW_SHOW = 9, 5
+        if u.IsIconic(h): u.ShowWindow(h, SW_RESTORE)
+        else: u.ShowWindow(h, SW_SHOW)
+        # the Alt-key trick lets SetForegroundWindow succeed from a background thread
+        u.keybd_event(0x12, 0, 0, 0); u.keybd_event(0x12, 0, 2, 0)
+        fg = u.GetForegroundWindow()
+        t1 = u.GetWindowThreadProcessId(fg, None); t2 = ctypes.windll.kernel32.GetCurrentThreadId()
+        if t1 and t1 != t2: u.AttachThreadInput(t1, t2, True)
+        u.BringWindowToTop(h); u.SetForegroundWindow(h); u.SetFocus(h)
+        if t1 and t1 != t2: u.AttachThreadInput(t1, t2, False)
+        # topmost flash as a last resort, then back to normal
+        HWND_TOPMOST, HWND_NOTOPMOST, F = -1, -2, 0x0001 | 0x0002 | 0x0040
+        u.SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, F); u.SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, F)
+
     @safe
     def set_screen_privacy(self, on):
         """Hide the window from screenshots / screen sharing (WDA_EXCLUDEFROMCAPTURE)."""
@@ -1938,6 +1964,11 @@ class Core:
                 try:
                     tr = getattr(self, "tray", None)
                     if tr: tr.show()
+                    else:
+                        try: self.window.show(); self.window.restore()
+                        except Exception: pass
+                    try: self.bring_front()
+                    except Exception as e: log(f"bring_front: {e}")
                     self.window.evaluate_js(f"window.openChat && openChat({int(chat_id)})")
                 except Exception as e:
                     log(f"toast click: {e}")
