@@ -9,6 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/learningman852/litegram?label=%E4%B8%8B%E8%BD%BD&color=4f7cff)](https://github.com/learningman852/litegram/releases/latest)
 ![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4)
 ![Python](https://img.shields.io/badge/Python-3.12-3776ab)
+[![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 [下载安装包](https://github.com/learningman852/litegram/releases/latest/download/LiteGram-Setup.exe) · [更新日志](CHANGELOG.md)
 
@@ -135,4 +136,4 @@ installer/     # Inno Setup 脚本
 
 很多想法参考了 [AyuGram](https://github.com/AyuGram/AyuGramDesktop)、[Nagram](https://github.com/NextAlone/Nagram)、64Gram 和 Turrit。底层用到 [Telethon](https://github.com/LonamiWebs/Telethon) 和 [pywebview](https://github.com/r0x0r/pywebview)。
 
-LiteGram 是第三方客户端，与 Telegram 官方无关。
+LiteGram 是第三方客户端，与 Telegram 官方无关。以 [MIT 协议](LICENSE) 开源。
