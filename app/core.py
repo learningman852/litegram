@@ -884,12 +884,13 @@ class Core:
         return True
 
     @safe
-    def get_comments(self, chat_id, msg_id, offset_id=0, limit=60):
+    def get_comments(self, chat_id, msg_id, offset_id=0, limit=60, oldest_first=True):
         """Comments under a channel post (they live in the linked discussion group)."""
         async def go():
             e = await self._entity(chat_id)
             t0 = time.time()
-            ms = await self.client.get_messages(e, reply_to=msg_id, limit=limit, offset_id=offset_id)
+            # oldest_first: start from the first comment; offset_id is then the last id already shown
+            ms = await self.client.get_messages(e, reply_to=msg_id, limit=limit, offset_id=offset_id, reverse=bool(oldest_first))
             out = []
             disc = None
             for m in ms:

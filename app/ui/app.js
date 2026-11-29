@@ -1051,20 +1051,20 @@ async function openComments(postId) {
     showCtx(e.clientX, e.clientY, items);
   };
   $('#cmt-list').onclick = e => { const bl = e.target.closest('.cmt-blur'); if (bl) { bl.classList.remove('cmt-blur'); return; } const mb = e.target.closest('.media-box'), pv = e.target.closest('[data-cplay]') || (mb && mb.querySelector('[data-cplay]')); if (pv) return playCommentVideo(pv.dataset.cplay); const img = e.target.closest('.media-box[data-open="1"] img'); if (img) openViewer(img); };
-  const r = await API.get_comments(d.id, postId, 0, 40);
+  const r = await API.get_comments(d.id, postId, 0, 40, true);
   if (CM.post !== postId) return;
   if (!r || !r.ok) { $('#cmt-list').innerHTML = `<p class="muted small" style="padding:30px 10px;text-align:center">评论加载失败：${esc(r ? r.error.replace(/^\w+: /, '') : '无响应')}<br><a id="cmt-retry">重试</a></p>`; $('#cmt-retry').onclick = () => openComments(postId); return; }
-  CM.list = r.data; CM.noMore = r.data.length < 40; renderComments(true);
+  CM.list = r.data; CM.noMore = r.data.length < 40; renderComments(false); $('#cmt-list').scrollTop = 0;
   if (CM.list.length) aiQueue(CM.list[0].chat, (d.title || '') + ' 评论区', CM.list);
-  // load older comments when scrolled to the top
+  // comments read from the first one down; load the next page near the bottom
   $('#cmt-list').onscroll = async ev => {
-    const box = ev.target; if (box.scrollTop > 80 || CM.loading || CM.noMore || !CM.list.length) return;
-    CM.loading = true; const h = box.scrollHeight;
-    const more = await API.get_comments(CM.chat, CM.post, CM.list[0].id, 40); CM.loading = false;
+    const box = ev.target; if (box.scrollHeight - box.scrollTop - box.clientHeight > 300 || CM.loading || CM.noMore || !CM.list.length) return;
+    CM.loading = true; const top = box.scrollTop;
+    const more = await API.get_comments(CM.chat, CM.post, CM.list[CM.list.length - 1].id, 40, true); CM.loading = false;
     if (!more || !more.ok || CM.post !== postId) return;
     if (more.data.length < 40) CM.noMore = true;
-    const have = new Set(CM.list.map(x => x.id)); CM.list = [...more.data.filter(x => !have.has(x.id)), ...CM.list];
-    renderComments(false); box.scrollTop = box.scrollHeight - h;
+    const have = new Set(CM.list.map(x => x.id)); CM.list = [...CM.list, ...more.data.filter(x => !have.has(x.id))];
+    renderComments(false); box.scrollTop = top;
   };
 }
 function cmtFilterDialog() {
