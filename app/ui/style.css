@@ -476,3 +476,6 @@ body.cmt-open .cmt-head{backdrop-filter:none!important;background:var(--panel)!i
 .viewer img{transition:opacity .12s}
 
 .unread-div{align-self:stretch;text-align:center;margin:10px -14px;padding:5px 0;background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--accent);font-size:12.5px;font-weight:600}
+
+.viewer video{max-width:94vw;max-height:90vh;border-radius:10px;background:#000;outline:none}
+.viewer video.hidden,.viewer img.hidden{display:none}

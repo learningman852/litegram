@@ -16,6 +16,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check secrets
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+        run: |
+          if [ -z "$TG_API_ID" ]; then echo "::error::Add repo secrets TG_API_ID and TG_API_HASH (from my.telegram.org)"; exit 1; fi
+
       - name: Fetch Telegram-iOS
         run: |
           set -e
@@ -45,6 +51,7 @@ jobs:
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
         run: |
+          if [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ]; then echo "::error::Add repo secrets TG_API_ID and TG_API_HASH (from my.telegram.org)"; exit 1; fi
           cd /Users/Shared/telegram-ios
           python3 $GITHUB_WORKSPACE/ios/patch.py
 
