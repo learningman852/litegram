@@ -1009,8 +1009,30 @@ class Core:
     def bring_front(self):
         """Windows blocks background apps from stealing focus; restore the window and push it to the front anyway."""
         if os.name != "nt": return
-        import ctypes, time as _t
+        # 1) on the UI thread: un-minimise, flash TopMost, Activate (works from toast / tray callbacks)
+        try:
+            from System import Action
+            from System.Windows.Forms import FormWindowState
+            form = self.window.native
+            def ui():
+                try:
+                    if form.WindowState == FormWindowState.Minimized: form.WindowState = FormWindowState.Normal
+                    form.Show(); form.TopMost = True; form.Activate(); form.BringToFront(); form.Focus(); form.TopMost = False
+                except Exception as e: log(f"bring_front ui: {e}")
+            form.Invoke(Action(ui))
+        except Exception as e:
+            log(f"bring_front invoke: {e}")
+        # 2) and the Win32 way, once more a moment later in case the shell was still animating the toast
+        self._bring_front_win32()
+        threading.Timer(0.25, self._bring_front_win32).start()
+
+    def _bring_front_win32(self):
+        import ctypes, ctypes.wintypes as wt
         u = ctypes.windll.user32
+        u.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+        u.SetForegroundWindow.argtypes = [wt.HWND]; u.BringWindowToTop.argtypes = [wt.HWND]; u.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
+        u.IsIconic.argtypes = [wt.HWND]; u.SetFocus.argtypes = [wt.HWND]
+        u.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.c_void_p]
         h = self._hwnd()
         if not h: return
         SW_RESTORE, SW_SHOW = 9, 5
@@ -1024,8 +1046,8 @@ class Core:
         u.BringWindowToTop(h); u.SetForegroundWindow(h); u.SetFocus(h)
         if t1 and t1 != t2: u.AttachThreadInput(t1, t2, False)
         # topmost flash as a last resort, then back to normal
-        HWND_TOPMOST, HWND_NOTOPMOST, F = -1, -2, 0x0001 | 0x0002 | 0x0040
-        u.SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, F); u.SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, F)
+        F = 0x0001 | 0x0002 | 0x0040
+        u.SetWindowPos(h, wt.HWND(-1), 0, 0, 0, 0, F); u.SetWindowPos(h, wt.HWND(-2), 0, 0, 0, 0, F)
 
     @safe
     def set_screen_privacy(self, on):
