@@ -846,9 +846,9 @@ const epNum = t => { const m = /S(\d{1,2})\s*E(\d{1,3})|(\d{1,2})x(\d{2,3})|第\
 const vkey = v => `${v.chat}:${v.id}`;
 async function loadWatch() { if (!P.watch) { try { P.watch = await call('get_watch'); } catch { P.watch = {}; } } return P.watch; }
 function plToast(html, ms = 5000) { const t = $('#pl-toast'); t.innerHTML = html; t.classList.remove('hidden'); clearTimeout(plToast.t); if (ms) plToast.t = setTimeout(() => t.classList.add('hidden'), ms); }
-async function openPlayer(list, i) {
+async function openPlayer(list, i, gallery) {
   if (!list.length) return;
-  P.list = list; await loadWatch();
+  P.list = list; P.gallery = !!gallery; await loadWatch();
   $('#player').classList.remove('hidden');
   $('#pl-autonext').checked = S.cfg.autonext !== false;
   playAt(i);
@@ -856,7 +856,24 @@ async function openPlayer(list, i) {
 async function playAt(i) {
   clearTimeout(P.nextT); $('#pl-toast').classList.add('hidden');
   if (i < 0 || i >= P.list.length) return;
-  P.i = i; const v = P.list[i], vid = $('#pl-video');
+  P.i = i; const v = P.list[i], vid = $('#pl-video'), pimg = $('#pl-img');
+  $('#player').classList.toggle('pl-photo', !!v.photo);
+  if (v.photo) {
+    // a picture in the same player: same frame, same controls, just no timeline
+    saveProgress(false); vid.pause(); vid.removeAttribute('src'); vid.load(); vid.classList.add('hidden'); pimg.classList.remove('hidden');
+    $('#pl-title').textContent = v.title || '图片';
+    $('#pl-sub').textContent = [v.chatTitle, `${i + 1}/${P.list.length}`].filter(Boolean).join(' · ');
+    $('#pl-prev').disabled = i === 0; $('#pl-next').disabled = i === P.list.length - 1;
+    const fr = $('#pl-frame'), key = vkey(v), th = S.media.get(key);
+    fr.classList.remove('loading', 'buffering'); fr.style.backgroundImage = '';
+    P.ar = v.w && v.h ? v.w / v.h : (P.ar || 1); fitFrame();
+    pimg.onload = () => { if (P.list[P.i] !== v) return; P.ar = pimg.naturalWidth / pimg.naturalHeight || P.ar; fitFrame(); try { glow && glow(); } catch (e) { } };
+    if (th) pimg.src = th; else { pimg.removeAttribute('src'); fr.classList.add('loading'); const r = await API.media(v.chat, v.id); fr.classList.remove('loading'); if (r && r.ok && r.data) { S.media.set(key, r.data); if (P.list[P.i] === v) pimg.src = r.data; } }
+    renderPlaylist();
+    const nv = P.list[i + 1]; if (nv && nv.photo && !S.media.has(vkey(nv))) API.media(nv.chat, nv.id).then(r => { if (r && r.ok) S.media.set(vkey(nv), r.data); });
+    return;
+  }
+  pimg.classList.add('hidden'); pimg.removeAttribute('src'); vid.classList.remove('hidden');
   let base; try { base = await mediaBase(); } catch (e) { return toast('播放失败', e.message, 'err'); }
   $('#pl-title').textContent = v.title;
   $('#pl-sub').textContent = [v.chatTitle, fmtSize(v.size), `${i + 1}/${P.list.length}`].filter(Boolean).join(' · ');
@@ -909,14 +926,14 @@ function togglePlaylist(force) {
   el.classList.toggle('hidden', !show); if (show) renderPlaylist();
 }
 function saveProgress(done) {
-  const vid = $('#pl-video'), v = P.list[P.i]; if (!v || !vid.duration) return;
+  const vid = $('#pl-video'), v = P.list[P.i]; if (!v || v.photo || !vid.duration) return;
   const info = { pos: done ? vid.duration : vid.currentTime, dur: vid.duration, done: !!done || vid.currentTime > vid.duration - 15, title: v.title, chat: v.chat, chatTitle: v.chatTitle, id: v.id, size: v.size, ts: Date.now() };
   P.watch[vkey(v)] = info; API.set_watch(vkey(v), info);
 }
 function closePlayer() {
   saveProgress(false);
   const vid = $('#pl-video'); vid.pause(); vid.removeAttribute('src'); vid.load();
-  clearTimeout(P.nextT); $('#player').classList.add('hidden');
+  clearTimeout(P.nextT); $('#player').classList.add('hidden'); $('#player').classList.remove('pl-photo'); $('#pl-img').classList.add('hidden'); $('#pl-img').removeAttribute('src'); P.gallery = false;
   if (document.fullscreenElement) document.exitFullscreen();
   if (!$('#video-view').classList.contains('hidden')) renderVideos();
 }
@@ -928,6 +945,8 @@ function bindPlayer() {
   pl.addEventListener('mousemove', wake); vid.addEventListener('play', wake); vid.addEventListener('pause', () => { pl.classList.remove('idle'); clearTimeout(idleT); });
   // click the blurred area around the video to close (like a lightbox)
   $('#pl-stage').addEventListener('click', e => { if (e.target.id === 'pl-stage' || e.target.id === 'pl-glow') closePlayer(); });
+  let wheelT = 0;
+  $('#pl-stage').addEventListener('wheel', e => { if (!P.gallery || !(P.list[P.i] || {}).photo) return; e.preventDefault(); if (Date.now() < wheelT || Math.abs(e.deltaY) < 15) return; wheelT = Date.now() + 250; $((e.deltaY > 0) ? '#pl-next' : '#pl-prev').click(); }, { passive: false });
   // ambient glow: sample the poster/frame colour
   const glow = () => { try { const c = document.createElement('canvas'); c.width = c.height = 8; const x = c.getContext('2d'); x.drawImage(vid, 0, 0, 8, 8); const d = x.getImageData(0, 0, 8, 8).data; let r = 0, g = 0, b = 0; for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; } const n = d.length / 4; $('#pl-glow').style.background = `rgb(${r / n | 0},${g / n | 0},${b / n | 0})`; } catch {} };
   vid.addEventListener('loadeddata', glow);
@@ -942,7 +961,7 @@ function bindPlayer() {
   vid.addEventListener('progress', () => { try { const b = vid.buffered; if (b.length && vid.duration) $('#pl-buf').textContent = `已缓冲 ${Math.round(b.end(b.length - 1) / vid.duration * 100)}%`; } catch {} });
   vid.addEventListener('ended', () => {
     saveProgress(true);
-    if ($('#pl-autonext').checked && P.i < P.list.length - 1) {
+    if ($('#pl-autonext').checked && P.i < P.list.length - 1 && !(P.list[P.i + 1] || {}).photo) {
       let n = 5; const tick = () => { plToast(`${n} 秒后播放下一个：${esc(P.list[P.i + 1].title)} <button id="pl-cancel-next">取消</button>`, 0); $('#pl-cancel-next').onclick = () => { clearTimeout(P.nextT); $('#pl-toast').classList.add('hidden'); }; if (n-- <= 0) return playAt(P.i + 1); P.nextT = setTimeout(tick, 1000); };
       tick();
     }
@@ -974,7 +993,11 @@ function bindPlayer() {
   document.addEventListener('keydown', e => {
     if ($('#player').classList.contains('hidden') || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     const k = e.key.toLowerCase(); let used = true;
-    if (k === ' ') vid.paused ? vid.play() : vid.pause();
+    const cur = P.list[P.i] || {};
+    // browsing pictures (and the videos among them): ←/→ move between items, Shift+←/→ seeks inside a video
+    if (P.gallery && !e.shiftKey && (k === 'arrowleft' || k === 'arrowright')) { $(k === 'arrowleft' ? '#pl-prev' : '#pl-next').click(); }
+    else if (cur.photo && k === ' ') $('#pl-next').click();
+    else if (k === ' ') vid.paused ? vid.play() : vid.pause();
     else if (k === 'arrowleft') vid.currentTime = Math.max(0, vid.currentTime - (e.shiftKey ? 30 : 10));
     else if (k === 'arrowright') vid.currentTime += e.shiftKey ? 30 : 10;
     else if (k === 'arrowup') vid.volume = Math.min(1, vid.volume + .1);
@@ -1057,7 +1080,24 @@ async function playAudio(el) {
 
 // ---------- image viewer with left / right browsing ----------
 const VW = { keys: [], i: 0, wheelT: 0 };
-function openViewer(img) {
+function openViewer(img) { return openGallery(img); }
+function msgByKey(key) {
+  const [c, id] = key.split(':').map(Number);
+  return (S.cur && S.cur.id === c && S.msgs.find(m => m.id === id)) || (CM.list || []).find(m => m.id === id && m.chat === c) || (typeof feedItems !== 'undefined' && (feedItems || []).find(m => m.id === id && m.chat === c)) || null;
+}
+function openGallery(img) {
+  const box = img.closest('.media-box'), root = img.closest('#cmt-list, #feed-inner, #msgs-inner') || document;
+  const boxes = $$('.media-box[data-media]', root).filter(b => b.dataset.open === '1' || b.querySelector('[data-play], [data-cplay]'));
+  const seen = new Set(), list = [];
+  for (const b of boxes) {
+    const k = b.dataset.media; if (!k || seen.has(k)) continue; seen.add(k);
+    const [c, id] = k.split(':').map(Number), m = msgByKey(k) || {}, md = m.media || {}, photo = b.dataset.open === '1';
+    list.push({ id, chat: c, photo, title: photo ? '' : (md.name || (m.text || '').split('\n')[0].slice(0, 80) || '视频 ' + id), w: md.w, h: md.h, size: md.size, duration: md.duration, chatTitle: S.cur && S.cur.id === c ? S.cur.title : '' });
+  }
+  const i = Math.max(0, list.findIndex(x => `${x.chat}:${x.id}` === (box && box.dataset.media)));
+  openPlayer(list, i, true);
+}
+function openViewerOld(img) {
   const box = img.closest('.media-box'), root = img.closest('#cmt-list, #feed-inner, #msgs-inner') || document;
   // photos and videos, in the order they appear
   const boxes = $$('.media-box[data-media]', root).filter(b => b.dataset.open === '1' || b.querySelector('[data-play], [data-cplay]'));

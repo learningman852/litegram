@@ -492,3 +492,9 @@ body.cmt-open .cmt-head{backdrop-filter:none!important;background:var(--panel)!i
 .pl-top{padding-right:96px!important}
 .player .pl-list:not(.hidden)~.pl-bar,.player:has(.pl-list:not(.hidden)) .pl-bar{right:360px!important}
 .pl-list{bottom:14px!important}
+
+/* pictures in the player */
+#pl-img{width:100%;height:100%;object-fit:contain;display:block;user-select:none;-webkit-user-drag:none}
+#pl-img.hidden,#pl-video.hidden{display:none}
+.player.pl-photo .pl-vonly{display:none!important}
+.player.pl-photo .pl-frame{background:transparent!important;box-shadow:none}

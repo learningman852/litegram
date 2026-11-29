@@ -135,17 +135,17 @@
   <div id="viewer" class="viewer hidden"><button class="vw-nav prev" id="vw-prev" title="上一张 (←)">‹</button><img id="viewer-img"><video id="viewer-vid" class="hidden" controls playsinline></video><button class="vw-nav next" id="vw-next" title="下一张 (→)">›</button><div class="vw-count" id="vw-count"></div></div>
   <div id="player" class="player hidden">
     <div class="pl-top"><button class="icon-btn" id="pl-close" title="关闭 (Esc)">${ICON.x}</button><div class="pl-title"><b id="pl-title"></b><small id="pl-sub"></small></div><span id="pl-buf" class="pl-buf"></span></div>
-    <div class="pl-stage" id="pl-stage"><div class="pl-glow" id="pl-glow"></div><div class="pl-frame" id="pl-frame"><video id="pl-video" controls playsinline></video><div class="pl-loader" id="pl-loader"><div class="pl-spin"></div><span id="pl-loadtxt">正在缓冲…</span></div></div></div>
+    <div class="pl-stage" id="pl-stage"><div class="pl-glow" id="pl-glow"></div><div class="pl-frame" id="pl-frame"><img id="pl-img" class="hidden" alt=""><video id="pl-video" controls playsinline></video><div class="pl-loader" id="pl-loader"><div class="pl-spin"></div><span id="pl-loadtxt">正在缓冲…</span></div></div></div>
     <div class="pl-bar">
       <button class="pl-btn" id="pl-prev" title="上一个 (P)">${ICON.skipBack}</button>
-      <button class="pl-btn" id="pl-back10" title="后退 10 秒 (←)">-10s</button>
-      <button class="pl-btn" id="pl-fwd10" title="快进 10 秒 (→)">+10s</button>
+      <button class="pl-btn pl-vonly" id="pl-back10" title="后退 10 秒 (←)">-10s</button>
+      <button class="pl-btn pl-vonly" id="pl-fwd10" title="快进 10 秒 (→)">+10s</button>
       <button class="pl-btn" id="pl-next" title="下一个 (N)">${ICON.skipFwd}</button>
-      <select id="pl-speed" class="pl-sel" title="倍速"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="3">3×</option></select>
+      <select id="pl-speed" class="pl-sel pl-vonly" title="倍速"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="3">3×</option></select>
       <span class="pl-spacer"></span>
-      <label class="pl-auto"><input type="checkbox" id="pl-autonext" class="switch"> 自动下一个</label>
+      <label class="pl-auto pl-vonly"><input type="checkbox" id="pl-autonext" class="switch"> 自动下一个</label>
       <button class="pl-btn" id="pl-listbtn" title="播放列表（右键也能打开）">${ICON.menu}</button>
-      <button class="pl-btn" id="pl-pip" title="画中画">${ICON.pip}</button>
+      <button class="pl-btn pl-vonly" id="pl-pip" title="画中画">${ICON.pip}</button>
       <button class="pl-btn" id="pl-dl" title="下载">${ICON.download}</button>
       <button class="pl-btn" id="pl-fs" title="全屏 (F)">${ICON.maximize}</button>
     </div>
