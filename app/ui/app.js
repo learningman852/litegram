@@ -964,8 +964,6 @@ function bindPlayer() {
   $('#pl-navr').onclick = e => { e.stopPropagation(); $('#pl-next').click(); };
   $('#pl-stage').addEventListener('click', e => {
     if (e.target.id !== 'pl-stage' && e.target.id !== 'pl-glow') return;
-    // with more than one item, clicking the empty space left/right of the picture moves prev/next; close with × or Esc
-    if (P.list.length > 1) { const r = $('#pl-frame').getBoundingClientRect(); $(e.clientX < r.left + r.width / 2 ? '#pl-prev' : '#pl-next').click(); return; }
     closePlayer();
   });
   let wheelT = 0;
