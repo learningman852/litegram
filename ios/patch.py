@@ -183,6 +183,18 @@ def icon(s):
     return json.dumps(d, indent=2)
 edit("Telegram/Telegram-iOS/Telegram.icon/icon.json", icon, "LiteGram icon")
 
+
+# 8) hide the Calls tab by default (user asked; can still be turned back on in Recent Calls settings)
+edit("submodules/TelegramUIPreferences/Sources/CallListSettings.swift", lambda s: s.replace("""            if let value = self._showTab {
+                return value
+            } else {
+                return true
+            }""", """            if let value = self._showTab {
+                return value
+            } else {
+                return false
+            }""", 1), "hide Calls tab")
+
 # 4) upstream's fake provisioning profiles expire; use re-signed copies with a later ExpirationDate
 import shutil
 here = pathlib.Path(__file__).resolve().parent / "profiles"
