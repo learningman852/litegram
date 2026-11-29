@@ -226,6 +226,18 @@ function mergeDialogs(list, full) {
   for (const d of list) byId.set(d.id, { ...(byId.get(d.id) || {}), ...d });
   S.dialogs = [...byId.values()];
 }
+function folderDialog(d) {
+  const fs = Object.values(S.tgFolders || {});
+  modalSmall(`<h2 style="font-size:17px">「${esc(d.title)}」放在哪些文件夹</h2>
+    <div class="card" style="padding:6px 0;margin-top:12px;max-height:360px;overflow:auto">${fs.map(f => `<label class="switch-line" style="padding:9px 16px;margin:0;display:flex;justify-content:space-between;align-items:center"><span>${f.emoticon && /\p{Extended_Pictographic}/u.test(f.emoticon) ? f.emoticon + ' ' : ''}${esc(f.title)}${f.chatlist ? ' <small class="muted">（共享，不能改）</small>' : ''}</span><input type="checkbox" class="switch" data-fid="${f.id}" ${tgMatch(d, f) ? 'checked' : ''} ${f.chatlist ? 'disabled' : ''}></label>`).join('')}</div>
+    <div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="btn primary" onclick="closeModal()">完成</button></div>`);
+  $$('[data-fid]').forEach(cb => cb.onchange = async () => {
+    cb.disabled = true;
+    const ok = await tryCall('folder_set', +cb.dataset.fid, d.id, cb.checked);
+    if (!ok) cb.checked = !cb.checked; else await loadFolders(true);
+    cb.disabled = false;
+  });
+}
 async function loadFolders(silent) {
   let fs;
   try { fs = await call('get_folders'); } catch (e) { fs = []; toast('读取聊天分组失败', e.message, 'err'); }
@@ -1776,8 +1788,12 @@ function bindStatic() {
     showCtx(e.clientX, e.clientY, [
       { icon: 'check', label: '标为已读', fn: async () => { if (await tryCall('force_read', d.id)) { d.unread = 0; d.mentions = 0; renderDialogs(); renderFolders(); } } },
       { icon: d.muted ? 'bell' : 'bellOff', label: d.muted ? '取消静音' : '静音', fn: () => muteChat(d) },
+      { icon: 'pin', label: d.pinned ? '取消置顶' : '置顶', fn: async () => { if (await tryCall('set_pinned', d.id, !d.pinned)) { d.pinned = !d.pinned; scheduleListRender(); } } },
+      { icon: 'archive', label: d.archived ? '取消归档' : '归档', fn: async () => { if (await tryCall('set_archived', d.id, !d.archived)) { d.archived = !d.archived; d.folder_id = d.archived ? 1 : 0; scheduleListRender(); toast(d.archived ? '已归档' : '已移出归档', d.title); } } },
+      ...(Object.keys(S.tgFolders || {}).length ? [{ icon: 'folder', label: '添加到 / 移出文件夹…', fn: () => folderDialog(d) }] : []),
       ...(d.kind !== 'user' ? [{ icon: 'shieldOk', label: WL().chats.some(c => c.id === d.id) ? '移出过滤白名单' : '加入过滤白名单（不过滤这个聊天）', fn: () => toggleWhite('chats', d.id, d.title) }] : []),
       { icon: 'hash', label: `复制 ID（${d.id}）`, fn: () => navigator.clipboard.writeText(String(d.id)) },
+      { icon: 'trash', label: d.kind === 'user' || d.kind === 'bot' ? '删除聊天' : '退出并删除', danger: true, fn: async () => { if (!confirm(`确定${d.kind === 'user' || d.kind === 'bot' ? '删除和' : '退出并删除'}「${d.title}」${d.kind === 'user' || d.kind === 'bot' ? '的聊天' : ''}？`)) return; if (await tryCall('delete_dialog', d.id)) { S.dialogs = S.dialogs.filter(x => x.id !== d.id); if (S.cur && S.cur.id === d.id) location.reload(); scheduleListRender(); } } },
     ]);
   };
   let st; $('#dlg-search').oninput = e => { S.query = e.target.value; S.globalRes = null; clearTimeout(st); st = setTimeout(renderDialogs, 80); };

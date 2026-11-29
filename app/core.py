@@ -595,7 +595,17 @@ class Core:
             elif isinstance(e, types.Channel): kind = "channel" if e.broadcast else "group"
             elif isinstance(e, types.Chat): kind = "group"
             ph = getattr(e, "photo", None)
-            return {"id": chat_id, "title": _name(e), "kind": kind, "unread": 0, "mentions": 0, "pinned": False, "archived": False,
+            # ask the server which folder this chat lives in, so a new message in an archived chat doesn't pop into "全部"
+            archived, unread, mentions, pinned, read_max = False, 0, 0, False, 0
+            try:
+                r = await self.client(functions.messages.GetPeerDialogsRequest(peers=[types.InputDialogPeer(await self.client.get_input_entity(chat_id))]))
+                if r.dialogs:
+                    dd = r.dialogs[0]
+                    archived = getattr(dd, "folder_id", None) == 1
+                    unread = getattr(dd, "unread_count", 0) or 0; mentions = getattr(dd, "unread_mentions_count", 0) or 0
+                    pinned = bool(getattr(dd, "pinned", False)); read_max = getattr(dd, "read_inbox_max_id", 0) or 0
+            except Exception as ex: log(f"dialog_info folder {chat_id}: {ex}")
+            return {"id": chat_id, "title": _name(e), "kind": kind, "unread": unread, "mentions": mentions, "pinned": pinned, "archived": archived, "folder_id": 1 if archived else 0, "read_max": read_max,
                     "muted": await self._chat_muted(chat_id, e), "last": "", "date": None,
                     "has_photo": bool(ph) and not isinstance(ph, (types.UserProfilePhotoEmpty, types.ChatPhotoEmpty)),
                     "username": getattr(e, "username", None), "verified": bool(getattr(e, "verified", False)),
@@ -1619,6 +1629,57 @@ class Core:
             out.sort(key=lambda x: x["date"] or "", reverse=True)
             return out
         return self.run(go(), 180)
+
+    # ---------- chat list right-click: archive / pin / folders / delete ----------
+    @safe
+    def set_archived(self, chat_id, archived):
+        async def go():
+            e = await self._entity(int(chat_id))
+            await self.client.edit_folder(e, 1 if archived else 0)
+            return True
+        return self.run(go())
+
+    @safe
+    def set_pinned(self, chat_id, pinned):
+        async def go():
+            ip = await self.client.get_input_entity(int(chat_id))
+            await self.client(functions.messages.ToggleDialogPinRequest(peer=types.InputDialogPeer(ip), pinned=bool(pinned)))
+            return True
+        return self.run(go())
+
+    @safe
+    def folder_set(self, folder_id, chat_id, add):
+        async def go():
+            r = await self.client(functions.messages.GetDialogFiltersRequest())
+            items = getattr(r, "filters", r)
+            f = next((x for x in items if getattr(x, "id", None) == int(folder_id)), None)
+            if f is None: raise Exception("找不到这个文件夹")
+            if isinstance(f, types.DialogFilterChatlist): raise Exception("这是共享文件夹，只能在官方客户端里改")
+            pid = int(chat_id); ip = await self.client.get_input_entity(pid)
+            def other(p):
+                try: return utils.get_peer_id(p) != pid
+                except Exception: return True
+            inc = [p for p in (f.include_peers or []) if other(p)]
+            exc = [p for p in (f.exclude_peers or []) if other(p)]
+            pin = [p for p in (f.pinned_peers or []) if other(p)]
+            rules = any(getattr(f, k, False) for k in ("contacts", "non_contacts", "groups", "broadcasts", "bots"))
+            if add:
+                if len(inc) + len(pin) >= 100: raise Exception("这个文件夹已经有 100 个聊天了，Telegram 不让再加")
+                inc.append(ip)
+            elif rules:
+                exc.append(ip)
+            f.include_peers, f.exclude_peers, f.pinned_peers = inc, exc, pin
+            await self.client(functions.messages.UpdateDialogFilterRequest(id=f.id, filter=f))
+            return True
+        return self.run(go())
+
+    @safe
+    def delete_dialog(self, chat_id):
+        async def go():
+            e = await self._entity(int(chat_id))
+            await self.client.delete_dialog(e)
+            return True
+        return self.run(go())
 
     @safe
     def toggle_mute(self, chat_id, mute):
