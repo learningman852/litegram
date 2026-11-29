@@ -2,6 +2,7 @@ const _i = (d, extra = '') => `<svg viewBox="0 0 24 24" fill="none" stroke="curr
 window.ICON = {
   plane: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M21.4 3.3 2.9 10.4c-1.3.5-1.2 1.3-.2 1.6l4.7 1.5 1.8 5.6c.2.6.1.9.7.9.5 0 .7-.2 1-.5l2.3-2.2 4.8 3.5c.9.5 1.5.2 1.7-.8l3.1-14.7c.3-1.3-.5-1.9-1.4-1.5ZM8.9 13.1l9.4-5.9c.5-.3.9-.1.5.2l-8 7.3-.3 3.4-1.6-5Z"/></svg>`,
   menu: _i('<path d="M4 6h16M4 12h16M4 18h16"/>'),
+  bookmark: _i('<path d="M6 3.5h12a1 1 0 0 1 1 1V21l-7-4.5L5 21V4.5a1 1 0 0 1 1-1z"/>'),
   keyboard: _i('<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M7.5 14h9"/>'),
   shieldOk: _i('<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>'),
   search: _i('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'),

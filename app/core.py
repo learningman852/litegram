@@ -75,10 +75,25 @@ class Store:
         self.lock = threading.Lock()
         self.db.execute("CREATE TABLE IF NOT EXISTS msg(chat INTEGER, id INTEGER, data TEXT, deleted INTEGER DEFAULT 0,"
                         " edits TEXT DEFAULT '[]', PRIMARY KEY(chat,id))")
+        try:
+            self.db.execute("PRAGMA journal_mode=WAL"); self.db.execute("PRAGMA synchronous=NORMAL")
+        except Exception: pass
         self.db.commit()
+
+    def put_many(self, chat, ms):
+        """One transaction for a whole page of messages (opening a chat used to do 50 separate commits)."""
+        out = {}
+        with self.lock:
+            for m in ms: out[m["id"]] = self._put(chat, m)
+            self.db.commit()
+        return out
 
     def put(self, chat, m):
         with self.lock:
+            r = self._put(chat, m); self.db.commit(); return r
+
+    def _put(self, chat, m):
+        if True:
             row = self.db.execute("SELECT data, edits FROM msg WHERE chat=? AND id=?", (chat, m["id"])).fetchone()
             if row:
                 old = json.loads(row[0]); edits = json.loads(row[1])
@@ -88,8 +103,7 @@ class Store:
                                 (json.dumps(m, ensure_ascii=False), json.dumps(edits, ensure_ascii=False), chat, m["id"]))
             else:
                 self.db.execute("INSERT INTO msg(chat,id,data) VALUES(?,?,?)", (chat, m["id"], json.dumps(m, ensure_ascii=False)))
-            self.db.commit()
-            return json.loads(row[1]) if row else []
+            return edits if row else []
 
     def edits(self, chat, mid):
         with self.lock:
@@ -622,12 +636,11 @@ class Core:
         async def go():
             e = await self._entity(chat_id)
             ms = await self.client.get_messages(e, limit=limit, offset_id=offset_id, search=search or None)
-            out = []
-            for m in ms:
-                d = self._msg(m)
-                if not d.get("service") and self.cfg.get("antirecall"):
-                    d["edited_count"] = len(self.store.put(chat_id, d))
-                out.append(d)
+            out = [self._msg(m) for m in ms]
+            if self.cfg.get("antirecall"):
+                keep = [d for d in out if not d.get("service")]
+                ed = self.store.put_many(chat_id, keep)
+                for d in keep: d["edited_count"] = len(ed.get(d["id"]) or [])
             if self.cfg.get("antirecall") and out and not search:
                 ids = [x["id"] for x in out]
                 lo = min(ids); hi = max(ids) if offset_id else 2**31

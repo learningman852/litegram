@@ -181,6 +181,8 @@ async function enterMain() {
   $('#dlg-list').innerHTML = Array(9).fill('<div class="dlg"><div class="avatar skeleton"></div><div class="d-body"><div class="skeleton" style="height:12px;width:60%;border-radius:6px"></div><div class="skeleton" style="height:10px;width:85%;border-radius:6px;margin-top:8px"></div></div></div>').join('');
   await loadDialogs();
   if (S.cfg.screen_privacy) API.set_screen_privacy(true);
+  // warm up the chats you are most likely to open next
+  setTimeout(async () => { for (const d of S.dialogs.filter(x => !x.archived).slice(0, 6)) { await prefetchChat(d.id); await new Promise(r => setTimeout(r, 400)); } }, 4000);
   loadLearn().then(() => { if (LEARN.ads.length && S.cur) renderMsgs(); });
   setTimeout(async () => { const r = await API.pending_link(); if (r && r.ok && r.data) handleLink(r.data); }, 1500);
   if (S.cfg.auto_update !== false) { setTimeout(autoUpdate, 6000); setInterval(autoUpdate, 6 * 3600 * 1000); }
@@ -286,7 +288,7 @@ function renderFolders() {
   document.body.classList.toggle('rail-mode', rail);
   if (rail) {
     $('#fold-rail').innerHTML = FOLDERS.map(([k, n, emo]) => { const c = k === 'archived' ? 0 : cnt(k);
-      return `<button class="rail-item ${S.folder === k ? 'on' : ''}" data-f="${k}" title="${esc(n)}"><span class="ri-ico">${folderIconHTML(k, emo)}${c ? `<span class="ri-cnt">${c > 99 ? '99+' : c}</span>` : ''}</span><span class="ri-name">${esc(n)}</span></button>`; }).join('') + `<div class="rail-spacer"></div><button class="rail-item rail-menu" data-railmenu="1" title="设置"><span class="ri-ico">${ICON.menu}</span><span class="ri-name">设置</span></button>`;
+      return `<button class="rail-item ${S.folder === k ? 'on' : ''}" data-f="${k}" title="${esc(n)}"><span class="ri-ico">${folderIconHTML(k, emo)}${c ? `<span class="ri-cnt">${c > 99 ? '99+' : c}</span>` : ''}</span><span class="ri-name">${esc(n)}</span></button>`; }).join('') + `<button class="rail-item ${S.cur && S.me && S.cur.id === S.me.id ? 'on' : ''}" data-railsaved="1" title="收藏夹（Saved Messages）"><span class="ri-ico">${ICON.bookmark}</span><span class="ri-name">收藏</span></button><div class="rail-spacer"></div><button class="rail-item rail-menu" data-railmenu="1" title="设置"><span class="ri-ico">${ICON.menu}</span><span class="ri-name">设置</span></button>`;
     $('#folders').innerHTML = '';
   } else {
     $('#fold-rail').innerHTML = '';
@@ -360,22 +362,45 @@ function scheduleListRender() { if (_listRaf) return; _listRaf = setTimeout(() =
 const mediaTag = m => !m ? '' : ({ photo: '[图片]', sticker: '[贴纸]', video: '[视频]', voice: '[语音]', file: '[文件]', gif: '[GIF]', audio: '[音乐]', round: '[视频消息]', poll: '[投票]', geo: '[位置]', contact: '[名片]' }[m.kind] || '');
 
 // ---------- open chat ----------
+// recently opened / prefetched chats keep their last page in memory, so clicking one shows it instantly
+const MC = new Map();   // chat id -> {msgs, t}
+function cacheMsgs(id, msgs) { if (!msgs || !msgs.length) return; MC.delete(id); MC.set(id, { msgs: msgs.slice(-80), t: Date.now() }); while (MC.size > 40) MC.delete(MC.keys().next().value); }
+const chatPrefetching = new Set();
+async function prefetchChat(id) {
+  if (MC.has(id) && Date.now() - MC.get(id).t < 60000) return;
+  if (chatPrefetching.has(id) || chatPrefetching.size >= 3) return;
+  chatPrefetching.add(id);
+  try { const r = await API.get_messages(id, 0, 50); if (r && r.ok && !(S.cur && S.cur.id === id)) cacheMsgs(id, r.data); } finally { chatPrefetching.delete(id); }
+}
+function markActiveDialog(id) {
+  $$('#dlg-list .dlg.on').forEach(el => el.classList.remove('on'));
+  const el = $(`#dlg-list .dlg[data-id="${id}"]`); if (el) el.classList.add('on'); else renderDialogs();
+}
 async function openChat(id) {
   const d = S.dialogs.find(x => x.id === id) || (S.globalRes || []).find(x => x.id === id);
   if (!d) return;
   if (document.body.classList.contains('cmt-open')) closeComments();
+  if (S.cur && S.msgs.length && !S.findQ && !S.fromMode) cacheMsgs(S.cur.id, S.msgs);
+  S.fromMode = false;
   S.cur = d; S.msgs = []; S.noMore = false; S.reply = null; S.editing = null; S.showFiltered = false; S.unseen = 0; S.findQ = '';
   $('#empty').classList.add('hidden'); $('#feed-view').classList.add('hidden'); $('#video-view').classList.add('hidden'); $('#chat-view').classList.remove('hidden'); $('#find-bar').classList.add('hidden');
   $('#reply-bar').classList.add('hidden'); $('#info-panel').classList.add('hidden');
-  renderHead(); renderDialogs();
+  renderHead(); markActiveDialog(id);
   const ro = d.kind === 'channel';
   $('.comp-row').classList.toggle('hidden', ro); $('#readonly').classList.toggle('hidden', !ro);
-  $('#msgs-inner').innerHTML = '<div class="day skeleton" style="width:90px;height:22px"></div>';
-  const ms = await tryCall('get_messages', id, 0, 50);
-  if (!S.cur || S.cur.id !== id) return;
-  S.msgs = ms || []; renderMsgs(true);
-  if (d.unread || d.mentions) { const r = await API.mark_read(id); if (r && r.ok && r.data !== 'ghost') { d.unread = 0; d.mentions = 0; renderDialogs(); renderFolders(); } }
   if (!ro) $('#input').focus();
+  const cached = MC.get(id);
+  if (cached) { S.msgs = cached.msgs.slice(); renderMsgs(true); }
+  else $('#msgs-inner').innerHTML = '<div class="msg-skel">' + [62, 40, 75, 52, 30].map((w, i) => `<div class="mrow ${i % 2 ? 'out' : ''}"><div class="bubble skeleton" style="width:${w}%;height:${i === 2 ? 64 : 38}px"></div></div>`).join('') + '</div>';
+  if (d.unread || d.mentions) API.mark_read(id).then(r => { if (r && r.ok && r.data !== 'ghost') { d.unread = 0; d.mentions = 0; markActiveDialog(id); renderFolders(); } });
+  const ms = await tryCall('get_messages', id, 0, 50);
+  if (!S.cur || S.cur.id !== id || !ms) return;
+  // keep anything that arrived live while we were loading
+  const have = new Set(ms.map(x => x.id)), extra = S.msgs.filter(x => !have.has(x.id) && x.id > (ms.length ? ms[ms.length - 1].id : 0));
+  const fresh = ms.concat(extra);
+  const same = cached && fresh.length === S.msgs.length && fresh.every((m, i) => m.id === S.msgs[i].id && m.text === S.msgs[i].text && m.edit_date === S.msgs[i].edit_date);
+  S.msgs = fresh; cacheMsgs(id, fresh);
+  if (!same) renderMsgs(!cached || nearBottom());
 }
 function renderHead() {
   const d = S.cur; if (!d) return;
@@ -1521,7 +1546,7 @@ function bindStatic() {
   $('#f-pw').onkeydown = e => { if (e.key === 'Enter') $('#btn-pw').click(); };
   // sidebar
   $('#folders').oncontextmenu = e => { e.preventDefault(); showCtx(e.clientX, e.clientY, [{ icon: 'history', label: '重新同步分组', fn: async () => { await loadFolders(false); toast('分组已同步', `${Object.keys(S.tgFolders || {}).length} 个分组`); } }]); };
-  $('#fold-rail').onclick = e => { if (e.target.closest('[data-railmenu]')) return $('#btn-menu').click(); const b = e.target.closest('[data-f]'); if (!b) return; S.folder = b.dataset.f; renderFolders(); renderDialogs(); };
+  $('#fold-rail').onclick = e => { if (e.target.closest('[data-railmenu]')) return $('#btn-menu').click(); if (e.target.closest('[data-railsaved]')) return openSaved(); const b = e.target.closest('[data-f]'); if (!b) return; S.folder = b.dataset.f; renderFolders(); renderDialogs(); };
   $('#fold-rail').oncontextmenu = e => {
     e.preventDefault(); const b = e.target.closest('[data-f]');
     const items = [{ icon: 'history', label: '重新同步分组', fn: async () => { await loadFolders(false); toast('分组已同步', `${Object.keys(S.tgFolders || {}).length} 个分组`); } }];
@@ -1531,6 +1556,7 @@ function bindStatic() {
   $('#folders').addEventListener('wheel', e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); $('#folders').scrollLeft += e.deltaY; } }, { passive: false });
   $('#folders').onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; S.folder = b.dataset.f; renderFolders(); renderDialogs(); };
   $('#dlg-list').onclick = e => { const d = e.target.closest('.dlg'); if (!d) return; if (d.dataset.gid) { const id = Number(d.dataset.gid); const r = S.globalRes.find(x => x.id === id); if (!S.dialogs.some(x => x.id === id)) S.dialogs.push({ ...r, unread: 0, mentions: 0, last: '', date: null, has_photo: true, temp: true }); openChat(id); } else openChat(Number(d.dataset.id)); };
+  let hovT; $('#dlg-list').addEventListener('mouseover', e => { const el = e.target.closest('.dlg[data-id]'); if (!el) return; clearTimeout(hovT); hovT = setTimeout(() => prefetchChat(Number(el.dataset.id)), 120); });
   $('#dlg-list').oncontextmenu = e => {
     const el = e.target.closest('.dlg[data-id]'); if (!el) return; e.preventDefault();
     const d = S.dialogs.find(x => x.id === Number(el.dataset.id));
@@ -1693,6 +1719,13 @@ async function handleLink(link) {
   if (r.start && r.bot) { $('#input').value = '/start ' + r.start; autoGrow(); }
 }
 function addTempDialog(r, kind) { if (!S.dialogs.some(d => d.id === r.id)) S.dialogs.push({ id: r.id, title: r.title, kind, unread: 0, mentions: 0, last: '', date: null, has_photo: true, temp: true }); }
+function openSaved() {
+  if (!S.me) return;
+  let d = S.dialogs.find(x => x.id === S.me.id);
+  if (!d) { d = { id: S.me.id, title: '收藏夹', kind: 'user', unread: 0, mentions: 0, last: '', date: null, has_photo: false, temp: true }; S.dialogs.push(d); }
+  d.title = '收藏夹';
+  openChat(S.me.id).then(() => renderFolders());
+}
 async function openUsername(u) {
   const r = await tryCall('join_or_open', u); if (!r) return;
   if (!S.dialogs.some(d => d.id === r.id)) S.dialogs.push({ id: r.id, title: r.title, kind: 'user', unread: 0, mentions: 0, last: '', date: null, has_photo: true, temp: true });
