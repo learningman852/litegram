@@ -1683,12 +1683,13 @@ class Core:
 
     @safe
     def toggle_mute(self, chat_id, mute):
+        chat_id = int(chat_id)
         async def go():
             e = await self._entity(chat_id)
             await self.client(functions.account.UpdateNotifySettingsRequest(
                 peer=types.InputNotifyPeer(await self.client.get_input_entity(e)),
                 settings=types.InputPeerNotifySettings(mute_until=2**31 - 1 if mute else 0)))
-            self.muted[chat_id] = mute
+            self.muted[int(chat_id)] = bool(mute)
             return True
         return self.run(go())
 
@@ -2043,7 +2044,7 @@ class Core:
             if not m.out and self.cfg.get("notify"):
                 try:
                     chat = await ev.get_chat()
-                    if await self._chat_muted(ev.chat_id, chat) and not (m.mentioned and self.cfg.get("notify_mentions", True)):
+                    if await self._chat_muted(ev.chat_id, chat) and not (ev.is_group and m.mentioned and self.cfg.get("notify_mentions", True)):
                         return
                     self._notify(_name(chat), (d.get("sender") + ": " if ev.is_group and d.get("sender") else "") + (d.get("text") or "[媒体]"), ev.chat_id)
                 except Exception:
