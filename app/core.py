@@ -770,6 +770,37 @@ class Core:
         return self.run(go(), 60)
 
     @safe
+    def get_pinned(self, chat_id):
+        """Pinned messages of a chat, newest first."""
+        async def go():
+            e = await self._entity(chat_id)
+            ms = await self.client.get_messages(e, limit=50, filter=types.InputMessagesFilterPinned())
+            out = []
+            for m in ms:
+                d = self._msg(m)
+                out.append({"id": m.id, "text": (d.get("text") or "").strip()[:200], "mk": (d.get("media") or {}).get("kind") or ""})
+            return out
+        return self.run(go(), 30)
+
+    @safe
+    def pin_message(self, chat_id, msg_id, pin=True):
+        async def go():
+            e = await self._entity(chat_id)
+            if pin: await self.client.pin_message(e, int(msg_id), notify=False)
+            else: await self.client.unpin_message(e, int(msg_id))
+            return True
+        return self.run(go())
+
+    @safe
+    def get_around(self, chat_id, msg_id, limit=50):
+        """A page of messages centred on msg_id (to jump to an old message)."""
+        async def go():
+            e = await self._entity(chat_id)
+            ms = await self.client.get_messages(e, limit=limit, offset_id=int(msg_id) + 1, add_offset=-(limit // 2))
+            return {"msgs": self._pack(chat_id, ms), "has_newer": True}
+        return self.run(go(), 60)
+
+    @safe
     def get_newer(self, chat_id, after_id, limit=50):
         async def go():
             e = await self._entity(chat_id)
@@ -2066,6 +2097,14 @@ class Core:
                     self.mute_defaults[key] = bool(self._is_muted(up.notify_settings))
                     self.muted.clear()
                     self.emit("mute_defaults", self.mute_defaults)
+
+        @c.on(events.Raw((types.UpdatePinnedMessages, types.UpdatePinnedChannelMessages)))
+        async def on_pinned(up):
+            try:
+                pid = utils.get_peer_id(up.peer) if isinstance(up, types.UpdatePinnedMessages) else utils.get_peer_id(types.PeerChannel(up.channel_id))
+                self.emit("pinned", {"chat": pid})
+            except Exception:
+                pass
 
         @c.on(events.Raw((types.UpdateDialogFilter, types.UpdateDialogFilters, types.UpdateDialogFilterOrder)))
         async def on_folders(up):

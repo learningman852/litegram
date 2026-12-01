@@ -512,3 +512,10 @@ body.cmt-open .cmt-head{backdrop-filter:none!important;background:var(--panel)!i
 .pl-nav.hidden{display:none}
 .player.idle .pl-nav{opacity:.25}
 .player:has(.pl-list:not(.hidden)) .pl-nav.r{right:438px}
+
+.pin-bar{display:flex;gap:10px;align-items:center;padding:7px 14px;background:color-mix(in srgb,var(--panel) 92%,transparent);border-bottom:1px solid var(--line);z-index:2;cursor:pointer}
+.pin-bar:hover{background:color-mix(in srgb,var(--panel) 80%,var(--accent) 6%)}
+.pb-line{width:3px;align-self:stretch;min-height:30px;border-radius:2px;background:var(--accent);display:flex;flex-direction:column;gap:2px;overflow:hidden}
+.pb-line.multi{background:none} .pb-line i{flex:1;background:color-mix(in srgb,var(--accent) 35%,transparent);border-radius:2px} .pb-line i.on{background:var(--accent)}
+.pb-body{flex:1;min-width:0;font-size:13px} .pb-body b{color:var(--accent);display:block;font-size:12.5px} .pb-body span{color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.pb-ico svg{width:16px;height:16px;color:var(--muted)}

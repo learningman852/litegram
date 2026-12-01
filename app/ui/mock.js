@@ -49,7 +49,7 @@
     open_link: () => ok({ id: 101, title: 'NoBrand 运维通知', kind: 'channel' }), join_invite: () => ok({ id: 101, title: 'x' }), pending_link: () => ok(null), register_tg: () => ok({ cleared: true }),
     ai_examples: () => ok({ ads: [{ t: '代开发票，刷单返利 加我 @spam_bot' }], oks: [] }), ai_forget_example: () => ok(true),
     click_button: () => ok({ message: '已签到', alert: false }), bot_info: () => ok({ commands: [{ c: 'start', d: '开始' }, { c: 'help', d: '帮助' }], menu: null }),
-    get_unread_page: (c) => ok({ msgs: (msgs[c] || msgs[103]).slice(), has_newer: false }), get_newer: () => ok({ msgs: [], has_newer: false }),
+    get_unread_page: (c) => ok({ msgs: (msgs[c] || msgs[103]).slice(), has_newer: false }), get_newer: () => ok({ msgs: [], has_newer: false }), get_pinned: (c) => ok(c == 103 ? [{ id: (msgs[103] || [{}]).slice(-3)[0].id || 1, text: '群规：禁止广告，违者直接踢出。新人请先看置顶文档。', mk: '' }, { id: 1, text: '', mk: 'photo' }] : []), pin_message: () => ok(true), get_around: (c) => ok({ msgs: (msgs[c] || msgs[103]).slice(), has_newer: false }),
     autoclick_add: (c, t, b, cmd, at) => ok([{ chat: c, title: t, button: b, cmd, time: at }]), autoclick_remove: () => ok([]), autoclick_update: () => ok([]), autoclick_now: () => ok({ ok: true, text: '签到成功 +1', list: [] }),
     set_archived: () => ok(true), set_pinned: () => ok(true), folder_set: () => ok(true), delete_dialog: () => ok(true),
     list_videos: () => ok([{ id: 1, chat: 103, title: 'Show S01E02.mp4', size: 512e6, duration: 2700, h: 1080, date: iso(60) }, { id: 2, chat: 103, title: 'Show S01E01.mp4', size: 498e6, duration: 2650, h: 1080, date: iso(120) }, { id: 3, chat: 103, title: '夜景延时', size: 80e6, duration: 95, h: 2160, date: iso(800) }]),

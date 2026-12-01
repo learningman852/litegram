@@ -407,7 +407,7 @@ async function openChat(id) {
   S.cur = d; S.msgs = []; S.noMore = false; S.reply = null; S.editing = null; S.showFiltered = false; S.unseen = 0; S.findQ = '';
   $('#empty').classList.add('hidden'); $('#feed-view').classList.add('hidden'); $('#video-view').classList.add('hidden'); $('#chat-view').classList.remove('hidden'); $('#find-bar').classList.add('hidden');
   $('#reply-bar').classList.add('hidden'); $('#info-panel').classList.add('hidden');
-  renderHead(); markActiveDialog(id);
+  renderHead(); markActiveDialog(id); loadPinned(id);
   const ro = d.kind === 'channel';
   $('.comp-row').classList.toggle('hidden', ro); $('#readonly').classList.toggle('hidden', !ro);
   if (!ro) $('#input').focus();
@@ -845,8 +845,39 @@ function nearBottom() { const b = $('#msgs'); return b.scrollHeight - b.scrollTo
 function jumpTo(id) {
   const el = $(`[data-mid="${id}"] .bubble`);
   if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
-  else toast('这条消息还没加载', '往上翻一翻再试');
+  else jumpFar(id);
 }
+async function jumpFar(id) {
+  if (!S.cur) return; const chat = S.cur.id;
+  const r = await API.get_around(chat, id, 50);
+  if (!S.cur || S.cur.id !== chat) return;
+  if (!r || !r.ok || !r.data.msgs.length) return toast('找不到这条消息', '可能已被删除');
+  S.msgs = r.data.msgs; S.hasNewer = r.data.has_newer; S.noMore = false; S.findQ = '';
+  renderMsgs(false);
+  setTimeout(() => { const el = $(`[data-mid="${id}"] .bubble`); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); } }, 60);
+}
+// ---------- pinned messages bar (like Telegram: shows one, click jumps there and moves to the next older) ----------
+const PIN = { chat: null, list: [], i: 0 };
+async function loadPinned(id) {
+  PIN.chat = id; PIN.list = []; PIN.i = 0; $('#pin-bar').classList.add('hidden');
+  const r = await API.get_pinned(id);
+  if (PIN.chat !== id || !S.cur || S.cur.id !== id || !r || !r.ok) return;
+  PIN.list = r.data || []; renderPinBar();
+}
+function renderPinBar() {
+  const bar = $('#pin-bar'), L = PIN.list;
+  const hid = Number(localStorage.getItem('pinHide:' + PIN.chat) || 0);
+  if (!L.length || (hid && hid === L[0].id)) return bar.classList.add('hidden');
+  if (PIN.i >= L.length) PIN.i = 0;
+  const p = L[PIN.i];
+  $('#pb-title').textContent = L.length > 1 ? `置顶消息 #${L.length - PIN.i}` : '置顶消息';
+  $('#pb-text').textContent = p.text ? p.text.replace(/\s+/g, ' ') : (mediaTag({ kind: p.mk }) || '[消息]');
+  const n = Math.min(L.length, 4), line = $('#pb-line');
+  line.classList.toggle('multi', L.length > 1);
+  line.innerHTML = L.length > 1 ? Array.from({ length: n }, (_, k) => `<i class="${k === Math.min(PIN.i, n - 1) ? 'on' : ''}"></i>`).join('') : '';
+  bar.classList.remove('hidden');
+}
+
 
 // ---------- inline playback (streams from Telegram through a local server, seekable) ----------
 async function mediaBase() { if (!S.mediaBase) S.mediaBase = await call('media_base'); return S.mediaBase; }
@@ -1366,6 +1397,7 @@ function msgCtx(e, m) {
   if (S.cur.kind === 'group' && !m.out) items.push({ icon: 'reply', label: '+1 复读', fn: async () => { if (await tryCall('repeat', S.cur.id, m.id)) toast('已复读'); } });
   if (S.cur.kind === 'group' && m.sender_id) items.push({ icon: 'search', label: `搜索 ${m.sender || 'TA'} 的消息`, fn: () => searchFrom(m.sender_id, m.sender) });
   if (S.cur.kind === 'group' && m.sender_id && !m.out) items.push({ icon: 'shieldOk', label: WL().senders.some(x => x.id === m.sender_id) ? `把 ${m.sender || 'TA'} 移出白名单` : `信任 ${m.sender || 'TA'}（加入白名单）`, fn: () => toggleWhite('senders', m.sender_id, m.sender) });
+  if (!m.deleted && !m.service) { const pinned = PIN.chat === S.cur.id && PIN.list.some(p => p.id === m.id); items.push({ icon: 'pin', label: pinned ? '取消置顶' : '置顶', fn: async () => { if (await tryCall('pin_message', S.cur.id, m.id, !pinned) !== undefined) { toast(pinned ? '已取消置顶' : '已置顶'); loadPinned(S.cur.id); } } }); }
   if (m.edited_count) items.push({ icon: 'history', label: '编辑历史', fn: () => showHistory(m) });
   if (m.media && ['file', 'audio', 'voice', 'video', 'photo', 'gif', 'round'].includes(m.media.kind)) items.push({ icon: 'download', label: '下载到本地', fn: () => download(m.id) });
   if (m.out && !m.media && !m.deleted) items.push({ icon: 'edit', label: '编辑', fn: () => setReply(m, true) });
@@ -1734,6 +1766,7 @@ window.onCore = ev => {
     case 'mute': { const dl = S.dialogs.find(x => x.id === d.chat); if (dl) { dl.muted = d.muted; renderDialogs(); renderFolders(); if (S.cur === dl) renderHead(); } break; }
     case 'mute_defaults': API.load_all_dialogs(); break;
     case 'folders': loadFolders(false); break;
+    case 'pinned': if (S.cur && S.cur.id === d.chat) loadPinned(d.chat); break;
     case 'dialogs_all': mergeDialogs(d, true); fillFolderChats(); renderFolders(); renderDialogs(); if (S.cur) { const c = S.dialogs.find(x => x.id === S.cur.id); if (c) S.cur = c; } break;
     case 'dialogs_all_failed': toast('完整聊天列表加载失败', d.error, 'err'); break;
     case 'update_ready': showUpdBanner(d.version); toast('新版本已下载', `v${d.version}，下次退出自动安装，也可以点左上角立即重启`); break;
@@ -1803,6 +1836,10 @@ function bindStatic() {
   $('#btn-readall').onclick = () => { if (confirm('把所有聊天标为已读？')) readAll(); };
   // chat
   const box = $('#msgs');
+  $('#pin-bar').onclick = e => {
+    if (e.target.closest('#pb-close')) { if (PIN.list[0]) localStorage.setItem('pinHide:' + PIN.chat, PIN.list[0].id); $('#pin-bar').classList.add('hidden'); toast('置顶栏已隐藏', '有新的置顶时会再出现'); return; }
+    const p = PIN.list[PIN.i]; if (!p) return; jumpTo(p.id); PIN.i = (PIN.i + 1) % PIN.list.length; renderPinBar();
+  };
   box.addEventListener('scroll', () => { if (box.scrollTop < 300) loadOlder(); if (S.hasNewer && box.scrollHeight - box.scrollTop - box.clientHeight < 600) loadNewer(); if (S.cur && (S.cur.unread || S.cur.mentions)) checkRead(); const nb = nearBottom(); $('#to-bottom').classList.toggle('hidden', nb); if (nb) { S.unseen = 0; $('#tb-count').textContent = ''; } });
   $('#to-bottom').onclick = () => { if (S.hasNewer && S.cur) return jumpLatest(S.cur.id); box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); };
   $('#msgs-inner').onclick = e => {
